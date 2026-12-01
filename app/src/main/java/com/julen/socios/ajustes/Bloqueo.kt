@@ -4,7 +4,9 @@ import android.app.Activity
 import android.content.Context
 import android.os.Build
 import android.os.SystemClock
+import android.view.WindowManager
 import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG
 import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK
 import androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
 import androidx.core.content.edit
@@ -75,8 +77,15 @@ class Bloqueo(
     companion object {
         const val ESPERA_MS = 60_000L
 
-        /** Huella o cara (de cualquier nivel) o, si no, el PIN, patrón o contraseña del móvil. */
-        const val AUTENTICADORES = BIOMETRIC_WEAK or DEVICE_CREDENTIAL
+        /**
+         * Una huella o cara de clase 3 (fuerte: las que Android acepta para pagar) o, si no, el PIN, patrón o
+         * contraseña del móvil. Las de clase 2 (como algunas caras por la cámara, que una foto puede engañar) ya no
+         * valen. Excepción: en Android 9 y 10, BiometricPrompt no admite «fuerte o PIN» juntos, así que ahí se queda
+         * «cualquiera o PIN» (androidx.biometric, AuthenticatorUtils.isSupportedCombination).
+         */
+        val AUTENTICADORES =
+            if (Build.VERSION.SDK_INT in Build.VERSION_CODES.P..Build.VERSION_CODES.Q) BIOMETRIC_WEAK or DEVICE_CREDENTIAL
+            else BIOMETRIC_STRONG or DEVICE_CREDENTIAL
 
         private const val CLAVE = "bloqueo"
 
@@ -95,8 +104,15 @@ class Bloqueo(
 
 /**
  * Con el bloqueo puesto, la miniatura de la app en "Recientes" sale en blanco: si no, enseñaría las cuentas sin
- * pedir nada. Solo desde Android 13; antes, la única forma era impedir también las capturas de pantalla.
+ * pedir nada. Desde Android 13 se quita solo la miniatura; antes, la única forma es FLAG_SECURE, que además impide
+ * las capturas de pantalla (solo mientras el bloqueo está puesto: quien lo pone quiere que no se vea).
  */
 fun Activity.ocultarEnRecientesSiHaceFalta(bloqueo: Bloqueo) {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) setRecentsScreenshotEnabled(!bloqueo.activo)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        setRecentsScreenshotEnabled(!bloqueo.activo)
+    } else if (bloqueo.activo) {
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    } else {
+        window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    }
 }
