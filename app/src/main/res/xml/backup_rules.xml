@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Android 11 o anterior: Auto Backup de la base de datos de socios. -->
+<!-- Android 11 o anterior: Auto Backup de la base de datos de socios, solo cifrada en el dispositivo (copia en la nube
+     con bloqueo de pantalla) o al pasarla a un móvil nuevo. Así `adb backup`, que no lleva ninguna de las dos marcas,
+     no saca la base de datos saltándose el bloqueo de la app (Android 9 en adelante; Android 8 no entiende requireFlags). -->
 <full-backup-content>
-    <include domain="database" path="." />
+    <include domain="database" path="." requireFlags="clientSideEncryption" />
+    <include domain="database" path="." requireFlags="deviceToDeviceTransfer" />
 </full-backup-content>
