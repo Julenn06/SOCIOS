@@ -37,6 +37,8 @@ interface DescargadorActualizaciones {
 /** Descarga los APK en la caché privada, desde donde se pasan al instalador con el FileProvider. */
 class DescargadorGitHub(context: Context) : DescargadorActualizaciones {
 
+    private val contexto = context.applicationContext
+
     private val directorio = File(context.cacheDir, DIRECTORIO)
 
     // Para que limpiar() no borre una descarga en curso.
@@ -57,9 +59,11 @@ class DescargadorGitHub(context: Context) : DescargadorActualizaciones {
                         }
                     }
                     if (!parcial.renameTo(destino)) throw IOException("No se ha podido guardar la descarga")
+                    FirmaApk.comprobar(contexto, destino)
                     destino
                 } catch (e: Throwable) {
                     parcial.delete()
+                    destino.delete()
                     throw e
                 }
             }
