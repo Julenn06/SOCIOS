@@ -134,9 +134,11 @@ async function avisarErrores() {
   // un issue y la vigilancia sigue en verde, en vez de fallar cada media hora hasta que se arregle.
   if ((r.status === 403 || r.status === 503) && !SIN_ISSUES) {
     console.log(`::warning::No se pueden leer los errores (${r.status}): revisa CLAVE_ERRORES`);
-    if (!abierto) {
+    const TITULO = 'La vigilancia no puede leer los errores de la web';
+    const abiertos = await github('GET', `/issues?state=open&labels=${ETIQUETA_ERRORES}&per_page=100`);
+    if (!abiertos.some((i) => i.title === TITULO)) {
       await github('POST', '/issues', {
-        title: 'La vigilancia no puede leer los errores de la web',
+        title: TITULO,
         labels: [ETIQUETA_ERRORES],
         body: `\`GET /api/errores\` responde ${r.status}. La variable \`CLAVE_ERRORES\` del servidor (hPanel → ` +
           'socios-api.jfl06studio.com → Node.js) tiene que existir y ser igual que el secreto `CLAVE_ERRORES` del repositorio ' +
