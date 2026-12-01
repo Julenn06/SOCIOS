@@ -87,10 +87,13 @@ test('cambiar el nombre y la contraseña, y restablecerla con la contraseña de 
   const t = reg.cuerpo.token
 
   // El nombre: libre sí, el de otra cuenta no; el mismo con otras mayúsculas también vale.
-  assert.equal((await pedir('POST', '/api/cuenta/nombre', { nombre: 'MAITE' }, { token: t })).estado, 409)
-  assert.equal((await pedir('POST', '/api/cuenta/nombre', { nombre: 'x' }, { token: t })).estado, 400)
-  assert.equal((await pedir('POST', '/api/cuenta/nombre', { nombre: 'AITOR' }, { token: t })).cuerpo.nombre, 'AITOR')
-  const cambio = await pedir('POST', '/api/cuenta/nombre', { nombre: ' Aitor Pérez ' }, { token: t })
+  assert.equal((await pedir('POST', '/api/cuenta/nombre', { nombre: 'MAITE', contrasena: 'primera-1234' }, { token: t })).estado, 409)
+  // Sin la contraseña (o con otra), no: el nombre es con lo que se entra.
+  assert.equal((await pedir('POST', '/api/cuenta/nombre', { nombre: 'Otro' }, { token: t })).estado, 400) // sin ella: una web de antes, que no cuenta como intento
+  assert.equal((await pedir('POST', '/api/cuenta/nombre', { nombre: 'Otro', contrasena: 'no-es' }, { token: t })).estado, 403)
+  assert.equal((await pedir('POST', '/api/cuenta/nombre', { nombre: 'x', contrasena: 'primera-1234' }, { token: t })).estado, 400)
+  assert.equal((await pedir('POST', '/api/cuenta/nombre', { nombre: 'AITOR', contrasena: 'primera-1234' }, { token: t })).cuerpo.nombre, 'AITOR')
+  const cambio = await pedir('POST', '/api/cuenta/nombre', { nombre: ' Aitor Pérez ', contrasena: 'primera-1234' }, { token: t })
   assert.equal(cambio.cuerpo.nombre, 'Aitor Pérez')
   assert.equal((await pedir('POST', '/api/sesion', { nombre: 'aitor perez', contrasena: 'primera-1234' }, { ip: '10.0.6.3' })).estado, 200)
   assert.equal((await pedir('POST', '/api/sesion', { nombre: 'aitor', contrasena: 'primera-1234' }, { ip: '10.0.6.3' })).estado, 401)
@@ -140,6 +143,21 @@ test('con una sesión, probar la contraseña actual también tiene límite por c
   }
   assert.equal((await pedir('DELETE', '/api/cuenta', { contrasena: 'la buena 123' }, { token: t, ip: '10.0.19.1' })).estado, 429)
   assert.equal((await pedir('POST', '/api/cuenta/contrasena', { actual: 'la buena 123', nueva: 'otra buena 123' }, { token: t, ip: '10.0.19.2' })).estado, 429)
+})
+
+test('los fallos al confirmar con la contraseña se ven en la actividad y bloquean aunque el servidor se reinicie', async () => {
+  const { almacenListo } = await import('../server.js')
+  const almacen = await almacenListo
+  const t = (await pedir('POST', '/api/registro', { claveRegistro: 'clave de prueba', nombre: 'Confirma', contrasena: 'la buena 456' }, { ip: '10.0.21.1' })).cuerpo.token
+  assert.equal((await pedir('POST', '/api/cuenta/nombre', { nombre: 'Otro', contrasena: 'mala' }, { token: t, ip: '10.0.21.2' })).estado, 403)
+  assert.equal((await pedir('POST', '/api/cuenta/contrasena', { actual: 'mala', nueva: 'otra buena 456' }, { token: t, ip: '10.0.21.3' })).estado, 403)
+  const { id } = await almacen.usuarioPorClave('confirma')
+  assert.equal((await almacen.actividad(id, 10)).filter((a) => a.tipo === 'fallo').length, 2)
+  // Con 10 fallos guardados (como si fueran de antes de un reinicio), ni con la buena.
+  for (let i = 0; i < 8; i++) await almacen.anotar(id, 'fallo', 'Firefox en Windows', Date.now())
+  assert.equal((await pedir('POST', '/api/sesiones/cerrar', { otras: true, contrasena: 'la buena 456' }, { token: t, ip: '10.0.21.4' })).estado, 429)
+  // Restablecerla con la de registro sí deja: es la salida del dueño.
+  assert.equal((await pedir('POST', '/api/cuenta/contrasena', { claveRegistro: 'clave de prueba', nueva: 'otra buena 456' }, { token: t, ip: '10.0.21.5' })).estado, 200)
 })
 
 test('entrar bien no gasta intentos, y un nombre enorme no se guarda como cuenta bloqueada', async () => {
@@ -227,17 +245,18 @@ test('ver los dispositivos con sesión abierta y cerrarlos, y la actividad de la
 
   // Cerrar una: esa queda fuera y las demás siguen.
   const delPc = sesiones.find((s) => s.dispositivo === 'Edge en Windows')
-  assert.equal((await pedir('POST', '/api/sesiones/cerrar', { id: delPc.id }, { token: t })).estado, 204)
+  assert.equal((await pedir('POST', '/api/sesiones/cerrar', { id: delPc.id }, { token: t })).estado, 400) // sin la contraseña
+  assert.equal((await pedir('POST', '/api/sesiones/cerrar', { id: delPc.id, contrasena: 'de-nerea-123' }, { token: t })).estado, 204)
   assert.equal((await pedir('GET', '/api/cuenta', undefined, { token: pc.cuerpo.token })).estado, 401)
   assert.equal((await pedir('GET', '/api/cuenta', undefined, { token: tablet.cuerpo.token })).estado, 200)
-  assert.equal((await pedir('POST', '/api/sesiones/cerrar', { id: delPc.id }, { token: t })).estado, 404)
-  assert.equal((await pedir('POST', '/api/sesiones/cerrar', { id: sesiones.find((s) => s.actual).id }, { token: t })).estado, 400)
+  assert.equal((await pedir('POST', '/api/sesiones/cerrar', { id: delPc.id, contrasena: 'de-nerea-123' }, { token: t })).estado, 404)
+  assert.equal((await pedir('POST', '/api/sesiones/cerrar', { id: sesiones.find((s) => s.actual).id, contrasena: 'de-nerea-123' }, { token: t })).estado, 400)
   // La de otra cuenta no se puede cerrar.
   const ajena = await pedir('POST', '/api/registro', { claveRegistro: 'clave de prueba', nombre: 'Ajeno', contrasena: 'de-ajeno-123' }, { ip: '10.0.9.5' })
-  assert.equal((await pedir('POST', '/api/sesiones/cerrar', { id: sesiones.find((s) => s.dispositivo === 'Safari en iPad').id }, { token: ajena.cuerpo.token })).estado, 404)
+  assert.equal((await pedir('POST', '/api/sesiones/cerrar', { id: sesiones.find((s) => s.dispositivo === 'Safari en iPad').id, contrasena: 'de-ajeno-123' }, { token: ajena.cuerpo.token })).estado, 404)
 
   // Todas las demás.
-  assert.equal((await pedir('POST', '/api/sesiones/cerrar', { otras: true }, { token: t })).estado, 204)
+  assert.equal((await pedir('POST', '/api/sesiones/cerrar', { otras: true, contrasena: 'de-nerea-123' }, { token: t })).estado, 204)
   assert.equal((await pedir('GET', '/api/cuenta', undefined, { token: tablet.cuerpo.token })).estado, 401)
   assert.equal((await pedir('GET', '/api/sesiones', undefined, { token: t })).cuerpo.sesiones.length, 1)
 
@@ -275,4 +294,47 @@ test('una dirección que no es una URL recibe un 400 y el servidor sigue en pie'
     assert.match(respuesta, /"error":"ruta"/, destino)
   }
   assert.equal((await pedir('GET', '/api/salud')).estado, 200)
+})
+
+// Los límites en memoria se pierden al reiniciar: los fallos guardados en la actividad de la cuenta siguen contando.
+test('una cuenta con 10 fallos recientes guardados no deja entrar aunque el servidor se haya reiniciado', async () => {
+  const { almacenListo } = await import('../server.js')
+  const almacen = await almacenListo
+  await pedir('POST', '/api/registro', { claveRegistro: 'clave de prueba', nombre: 'Iker', contrasena: 'de-iker-1234' }, { ip: '10.0.11.1' })
+  const { id } = await almacen.usuarioPorClave('iker')
+  // Como si fueran de antes del reinicio: en la actividad, pero no en el limitador en memoria.
+  for (let i = 0; i < 10; i++) await almacen.anotar(id, 'fallo', 'Firefox en Windows', Date.now())
+  assert.equal((await pedir('POST', '/api/sesion', { nombre: 'iker', contrasena: 'de-iker-1234' }, { ip: '10.0.11.2' })).estado, 429)
+  // Bloqueada, no se apuntan más fallos; y aunque se apunten, no pasan de 20 ni echan lo demás.
+  assert.equal((await pedir('POST', '/api/sesion', { nombre: 'iker', contrasena: 'otra-1234' }, { ip: '10.0.11.3' })).estado, 429)
+  assert.equal((await almacen.actividad(id, 100)).filter((a) => a.tipo === 'fallo').length, 10)
+  for (let i = 0; i < 30; i++) await almacen.anotar(id, 'fallo', 'Firefox en Windows', Date.now())
+  const tipos = (await almacen.actividad(id, 100)).map((a) => a.tipo)
+  assert.equal(tipos.filter((t) => t === 'fallo').length, 20)
+  assert.ok(tipos.includes('registro'))
+})
+
+test('una contraseña cifrada con el scrypt de antes se vuelve a cifrar con el de ahora al entrar', async () => {
+  const { scryptSync, randomBytes } = await import('node:crypto')
+  const { almacenListo } = await import('../server.js')
+  const almacen = await almacenListo
+  await pedir('POST', '/api/registro', { claveRegistro: 'clave de prueba', nombre: 'Leire', contrasena: 'de-leire-1234' }, { ip: '10.0.12.1' })
+  const u = await almacen.usuarioPorClave('leire')
+  const sal = randomBytes(16)
+  const hash = scryptSync('de-leire-1234', sal, 32, { N: 16384, r: 8, p: 1 })
+  const vieja = ['scrypt', 16384, 8, 1, sal.toString('base64url'), hash.toString('base64url')].join('$')
+  await almacen.cambiarContrasena(u.id, vieja)
+  assert.equal((await pedir('POST', '/api/sesion', { nombre: 'leire', contrasena: 'de-leire-1234' }, { ip: '10.0.12.2' })).estado, 200)
+  const nueva = (await almacen.usuarioPorClave('leire')).contrasena
+  assert.match(nueva, /^scrypt\$32768\$8\$1\$/)
+  assert.equal((await pedir('POST', '/api/sesion', { nombre: 'leire', contrasena: 'de-leire-1234' }, { ip: '10.0.12.2' })).estado, 200)
+  // Si la han cambiado mientras tanto, la mejora no pisa la nueva.
+  await almacen.mejorarContrasena(u.id, vieja, 'otra')
+  assert.equal((await almacen.usuarioPorClave('leire')).contrasena, nueva)
+})
+
+test('pedir retos para entrar con llave tiene su propio límite por IP', async () => {
+  for (let i = 0; i < 60; i++) assert.equal((await pedir('POST', '/api/sesion/llave/opciones', {}, { ip: '10.0.13.1' })).estado, 200)
+  assert.equal((await pedir('POST', '/api/sesion/llave/opciones', {}, { ip: '10.0.13.1' })).estado, 429)
+  assert.equal((await pedir('POST', '/api/sesion/llave/opciones', {}, { ip: '10.0.13.2' })).estado, 200)
 })

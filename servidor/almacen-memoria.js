@@ -1,3 +1,4 @@
+import { MAX_FALLOS } from './cuentas.js'
 import { TABLAS } from './sincronizacion.js'
 
 /**
@@ -35,6 +36,10 @@ export function crearAlmacenMemoria() {
     async cambiarContrasena(id, contrasena) {
       usuarios.get(id).contrasena = contrasena
     },
+    async mejorarContrasena(id, anterior, contrasena) {
+      const u = usuarios.get(id)
+      if (u?.contrasena === anterior) u.contrasena = contrasena
+    },
     async cerrarOtrasSesiones(usuarioId, hashActual) {
       for (const [h, s] of sesiones) if (s.usuarioId === usuarioId && h !== hashActual) sesiones.delete(h)
     },
@@ -56,6 +61,9 @@ export function crearAlmacenMemoria() {
       if (!actividades.has(usuarioId)) actividades.set(usuarioId, [])
       const lista = actividades.get(usuarioId)
       lista.unshift({ momento, tipo, dispositivo })
+      // Como mucho MAX_FALLOS «fallo»: quien prueba contraseñas no puede echar de la lista lo demás.
+      let fallos = 0
+      for (let i = 0; i < lista.length; i++) if (lista[i].tipo === 'fallo' && ++fallos > MAX_FALLOS) lista.splice(i--, 1)
       lista.length = Math.min(lista.length, 100)
     },
     actividad: async (usuarioId, limite) => (actividades.get(usuarioId) ?? []).slice(0, limite).map(copia),

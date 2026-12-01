@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import mysql from 'mysql2/promise'
+import { MAX_FALLOS } from './cuentas.js'
 import { TABLAS } from './sincronizacion.js'
 
 /**
@@ -49,6 +50,9 @@ export async function crearAlmacenMysql(env) {
       }
     },
     cambiarContrasena: (id, contrasena) => ejecutar('UPDATE usuarios SET contrasena = ? WHERE id = ?', [contrasena, id]),
+    /** La misma contraseña con el cifrado de ahora; solo si nadie la ha cambiado mientras tanto. */
+    mejorarContrasena: (id, anterior, contrasena) =>
+      ejecutar('UPDATE usuarios SET contrasena = ? WHERE id = ? AND contrasena = ?', [contrasena, id, anterior]),
     cerrarOtrasSesiones: (usuarioId, hashActual) =>
       ejecutar('DELETE FROM sesiones WHERE usuarioId = ? AND tokenHash <> ?', [usuarioId, hashActual]),
     // Las sesiones, los datos y las llaves se borran con la cuenta (ON DELETE CASCADE).
@@ -60,9 +64,16 @@ export async function crearAlmacenMysql(env) {
     sesion: (hash) => uno('SELECT tokenHash, usuarioId, dispositivo, creado, visto, caduca FROM sesiones WHERE tokenHash = ?', [hash]),
     sesionesDe: (usuarioId) =>
       ejecutar('SELECT tokenHash, dispositivo, creado, visto, caduca FROM sesiones WHERE usuarioId = ? ORDER BY visto DESC', [usuarioId]),
-    /** Apunta algo en la actividad de la cuenta y deja solo las 100 últimas. */
+    /**
+     * Apunta algo en la actividad de la cuenta y deja solo las 100 últimas, de las que como mucho MAX_FALLOS son «fallo»:
+     * quien prueba contraseñas no puede echar de la lista lo demás.
+     */
     async anotar(usuarioId, tipo, dispositivo, momento) {
       await ejecutar('INSERT INTO actividad (usuarioId, momento, tipo, dispositivo) VALUES (?, ?, ?, ?)', [usuarioId, momento, tipo, dispositivo])
+      if (tipo === 'fallo') {
+        const viejo = await uno(`SELECT id FROM actividad WHERE usuarioId = ? AND tipo = 'fallo' ORDER BY id DESC LIMIT 1 OFFSET ${MAX_FALLOS}`, [usuarioId])
+        if (viejo) await ejecutar(`DELETE FROM actividad WHERE usuarioId = ? AND tipo = 'fallo' AND id <= ?`, [usuarioId, viejo.id])
+      }
       const corte = await uno('SELECT id FROM actividad WHERE usuarioId = ? ORDER BY id DESC LIMIT 1 OFFSET 100', [usuarioId])
       if (corte) await ejecutar('DELETE FROM actividad WHERE usuarioId = ? AND id <= ?', [usuarioId, corte.id])
     },

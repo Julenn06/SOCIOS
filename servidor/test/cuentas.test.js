@@ -19,7 +19,7 @@ test('nombres y contraseñas válidos', () => {
 
 test('contraseñas con scrypt: la buena entra, las demás no', async () => {
   const guardada = await cifrarContrasena('caballo-grapa')
-  assert.match(guardada, /^scrypt\$16384\$8\$1\$/)
+  assert.match(guardada, /^scrypt\$32768\$8\$1\$/)
   assert.equal(await comprobarContrasena('caballo-grapa', guardada), true)
   assert.equal(await comprobarContrasena('Caballo-grapa', guardada), false)
   assert.equal(await comprobarContrasena('caballo-grapa'), false)

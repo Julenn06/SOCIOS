@@ -48,6 +48,20 @@ test('MySQL: cuenta, sincronización campo a campo y borrado en cascada', { skip
   assert.equal(Number((await almacen.llavesDe(u.id))[0].contador), 3)
   assert.equal(await almacen.borrarLlave('otra-cuenta', llave.id), false)
 
+  // Lo de la auditoría, con SQL de verdad: el tope de «fallo», la mejora del cifrado solo si no ha cambiado, la cuenta
+  // de filas de la cuota y el borrado de todas las llaves al cambiar la contraseña.
+  for (let i = 0; i < 25; i++) await almacen.anotar(u.id, 'fallo', 'Firefox', AHORA + 2 + i)
+  const tipos = (await almacen.actividad(u.id, 100)).map((a) => a.tipo)
+  assert.equal(tipos.filter((t) => t === 'fallo').length, 20)
+  assert.ok(tipos.includes('entrada'))
+  await almacen.mejorarContrasena(u.id, 'no-es-la-guardada', 'y')
+  assert.equal((await almacen.usuario(u.id)).contrasena, 'x')
+  await almacen.mejorarContrasena(u.id, 'x', 'y')
+  assert.equal((await almacen.usuario(u.id)).contrasena, 'y')
+  assert.equal(await almacen.transaccion(u.id, (tx) => tx.contar('socios')), 1)
+  assert.equal(await almacen.borrarLlavesDe(u.id), 1)
+  assert.equal((await almacen.llavesDe(u.id)).length, 0)
+
   await almacen.borrarUsuario(u.id)
   assert.equal(await almacen.llave(llave.id), null)
   const [[{ n }]] = await almacen.pool.query('SELECT COUNT(*) AS n FROM socios WHERE usuarioId = ?', [u.id])

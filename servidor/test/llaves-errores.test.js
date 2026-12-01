@@ -4,6 +4,7 @@ import { createHash, generateKeyPairSync, sign } from 'node:crypto'
 
 process.env.NODE_ENV = 'test'
 process.env.CLAVE_REGISTRO = 'clave de prueba'
+process.env.CLAVE_ERRORES = 'clave de errores'
 process.env.MYSQL_DATABASE = ''
 process.env.DB_NAME = ''
 process.env.ALLOWED_ORIGIN = 'https://socios.jfl06studio.com'
@@ -155,7 +156,9 @@ test('los errores de la web se guardan sin datos personales y solo los ve quien 
   const informe = JSON.stringify({ 'csp-report': { 'violated-directive': 'style-src', 'blocked-uri': 'inline' } })
   assert.equal((await pedir('POST', '/api/errores', informe, { ip: '10.9.3.1', cabeceras: { 'Content-Type': 'application/csp-report' } })).estado, 204)
 
-  const clave = { Authorization: 'Clave clave de prueba' }
+  const clave = { Authorization: 'Clave clave de errores' }
+  // La de registro no vale para ver los errores: se reparte a quien abre cuenta.
+  assert.equal((await pedir('GET', '/api/errores', undefined, { ip: '10.9.3.3', cabeceras: { Authorization: 'Clave clave de prueba' } })).estado, 403)
   assert.equal((await pedir('GET', '/api/errores', undefined, { ip: '10.9.3.2' })).estado, 403)
   assert.equal((await pedir('GET', '/api/errores', undefined, { ip: '10.9.3.2', cabeceras: { Authorization: 'Clave mala' } })).estado, 403)
   const r = await pedir('GET', '/api/errores?desde=1', undefined, { ip: '10.9.3.2', cabeceras: clave })
