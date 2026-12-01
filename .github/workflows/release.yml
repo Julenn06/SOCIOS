@@ -45,10 +45,15 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Set up JDK 21
+      # JDK 25 lo pide gradle/gradle-daemon-jvm.properties para el daemon de Gradle. Se instala aquí (y queda
+      # como JAVA_HOME) para que Gradle no lo descargue en plena compilación firmada desde la redirección de
+      # foojay, que no lleva suma de comprobación; gradle.properties además prohíbe esas descargas.
+      - name: Set up JDK 21 y 25
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
-          java-version: '21'
+          java-version: |
+            21
+            25
           distribution: 'temurin'
           cache: 'gradle'
 
@@ -122,10 +127,15 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Set up JDK 21
+      # JDK 25 lo pide gradle/gradle-daemon-jvm.properties para el daemon de Gradle. Se instala aquí (y queda
+      # como JAVA_HOME) para que Gradle no lo descargue en plena compilación firmada desde la redirección de
+      # foojay, que no lleva suma de comprobación; gradle.properties además prohíbe esas descargas.
+      - name: Set up JDK 21 y 25
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
-          java-version: '21'
+          java-version: |
+            21
+            25
           distribution: 'temurin'
           cache: 'gradle'
 
