@@ -5,21 +5,21 @@
       "source": "android/skills",
       "sourceType": "github",
       "skillPath": "devtools/android-cli/SKILL.md",
-      "computedHash": "",
+      "computedHash": "df6a477a4e6e90d92b7d37b24d87d77d3e24adeccacd17b08ab980b375503eff",
       "installMode": "copy"
     },
     "android-coroutines": {
       "source": "new-silvermoon/awesome-android-agent-skills",
       "sourceType": "github",
       "skillPath": ".github/skills/concurrency_and_networking/android-coroutines/SKILL.md",
-      "computedHash": "",
+      "computedHash": "2c445436204215787f1ed2463b8cf8ab7839d0799812c1a4cda0989ece149b5c",
       "installMode": "copy"
     },
     "android-design-guidelines": {
       "source": "ehmo/platform-design-skills",
       "sourceType": "github",
       "skillPath": "skills/android/SKILL.md",
-      "computedHash": "",
+      "computedHash": "b10041d988cacb70117240ab6493617cc77674fe13e005d9b3ffa111fa2216f4",
       "installMode": "copy"
     },
     "android-development": {
@@ -34,42 +34,42 @@
       "source": "android/skills",
       "sourceType": "github",
       "skillPath": "security/android-intent-security/SKILL.md",
-      "computedHash": "",
+      "computedHash": "3a6d99827c6060e862e1530a916b64caa79708d9ed2b7f715bbe43cc9b1cd770",
       "installMode": "copy"
     },
     "android-permissions-security": {
       "source": "android/skills",
       "sourceType": "github",
       "skillPath": "security/android-permissions-security/SKILL.md",
-      "computedHash": "",
+      "computedHash": "c5934bf1d1ee4f066d9d640f4e67d21d1fcda49d110ede98a4b32d9d2ad47fea",
       "installMode": "copy"
     },
     "android-profiler": {
       "source": "android/skills",
       "sourceType": "github",
       "skillPath": "profilers/android-profiler/SKILL.md",
-      "computedHash": "",
+      "computedHash": "6653692bba419d55bfdfdffeb30c2a96d409177296556645cd314287304e3341",
       "installMode": "copy"
     },
     "android-viewmodel": {
       "source": "new-silvermoon/awesome-android-agent-skills",
       "sourceType": "github",
       "skillPath": ".github/skills/architecture/android-viewmodel/SKILL.md",
-      "computedHash": "",
+      "computedHash": "4ea9d4ab8e904288f98e98ff5270208c03c4ee5883bb3fd72bb82d3c945271b5",
       "installMode": "copy"
     },
     "anr-audit-and-fix": {
       "source": "android/skills",
       "sourceType": "github",
       "skillPath": "performance/anr-audit-and-fix/SKILL.md",
-      "computedHash": "",
+      "computedHash": "66c475fc5903f3ea98803d687d915dde76c522730985293e225a53184699efc2",
       "installMode": "copy"
     },
     "code-review-and-quality": {
       "source": "addyosmani/agent-skills",
       "sourceType": "github",
       "skillPath": "skills/code-review-and-quality/SKILL.md",
-      "computedHash": "",
+      "computedHash": "e03fe4f99d65c959547e3e5d65229fe56a8cdf19144b747d78ebebcfffb76346",
       "installMode": "copy"
     },
     "find-docs": {
@@ -84,7 +84,7 @@
       "source": "new-silvermoon/awesome-android-agent-skills",
       "sourceType": "github",
       "skillPath": ".github/skills/performance/gradle-build-performance/SKILL.md",
-      "computedHash": "",
+      "computedHash": "7239156ea422a030b4eec64fac4b3343a0d4c172c2b17bb0bdab0ded59ba06b7",
       "installMode": "copy"
     },
     "kotlin-patterns": {
@@ -107,21 +107,21 @@
       "source": "android/skills",
       "sourceType": "github",
       "skillPath": "performance/r8-analyzer/SKILL.md",
-      "computedHash": "",
+      "computedHash": "7139e6cfb74aca9174eedf11d04b203b6cb908031a3171485ce4ddceb2b73f95",
       "installMode": "copy"
     },
     "systematic-debugging": {
       "source": "obra/superpowers",
       "sourceType": "github",
       "skillPath": "skills/systematic-debugging/SKILL.md",
-      "computedHash": "",
+      "computedHash": "79ff0583175346e39431b0dc713b223edd1bd7a7ea2b6c8b78b2fb9a3fed6782",
       "installMode": "copy"
     },
     "testing-setup": {
       "source": "android/skills",
       "sourceType": "github",
       "skillPath": "testing/testing-setup/SKILL.md",
-      "computedHash": "",
+      "computedHash": "085b6e1ce264cf5ee9724065ceb22241432f574719f75ccfad8def7184455acd",
       "installMode": "copy"
     }
   }

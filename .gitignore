@@ -16,3 +16,12 @@ local.properties
 
 # Servidor (servidor/): las dependencias se instalan con npm ci
 node_modules/
+
+# Secretos: nunca en el repositorio (las claves de firma y las variables van en los secretos de GitHub y en hPanel)
+.env
+.env.*
+*.jks
+*.keystore
+*.p12
+*.pem
+keystore.properties

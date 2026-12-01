@@ -27,14 +27,18 @@ interacting with devices, and managing the CLI environment.
 
 ## Installation
 
-If the android tool is not in the path, install it. To install run the following
-command:
+If the android tool is not in the path, install it. Never pipe the installer straight into a shell: download it
+to a file, read it, and only run it if it does what it should (fetch the CLI from dl.google.com and put it on the
+PATH). Ask the user before running it.
 
-- Linux x86-64: curl -fsSL https://dl.google.com/android/cli/latest/linux_x86_64/install.sh \| bash
-- Linux ARM64: curl -fsSL https://dl.google.com/android/cli/latest/linux_arm64/install.sh \| bash
-- Mac Arm: curl -fsSL https://dl.google.com/android/cli/latest/darwin_arm64/install.sh \| bash
-- Mac Intel: curl -fsSL https://dl.google.com/android/cli/latest/darwin_x86_64/install.sh \| bash
-- Windows: curl -fsSL https://dl.google.com/android/cli/latest/windows_x86_64/install.cmd -o "%TEMP%\\i.cmd" \&\& "%TEMP%\\i.cmd"
+- Linux x86-64: `curl -fsSL https://dl.google.com/android/cli/latest/linux_x86_64/install.sh -o android-cli-install.sh`
+- Linux ARM64: `curl -fsSL https://dl.google.com/android/cli/latest/linux_arm64/install.sh -o android-cli-install.sh`
+- Mac Arm: `curl -fsSL https://dl.google.com/android/cli/latest/darwin_arm64/install.sh -o android-cli-install.sh`
+- Mac Intel: `curl -fsSL https://dl.google.com/android/cli/latest/darwin_x86_64/install.sh -o android-cli-install.sh`
+- Windows: `curl -fsSL https://dl.google.com/android/cli/latest/windows_x86_64/install.cmd -o "%TEMP%\\android-cli-install.cmd"`
+
+Then inspect the file (`cat android-cli-install.sh`) and, once reviewed and approved, run it
+(`bash android-cli-install.sh`, or `"%TEMP%\\android-cli-install.cmd"` on Windows).
 
 ## SDK management
 
