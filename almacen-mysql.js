@@ -14,10 +14,9 @@ export async function crearAlmacenMysql(env) {
   const pool = mysql.createPool({
     ...c,
     connectionLimit: 5,
-    multipleStatements: true,
     charset: 'utf8mb4',
   })
-  await migrar(pool)
+  await migrar(c)
 
   const uno = async (sql, params) => (await pool.execute(sql, params))[0][0] ?? null
   const ejecutar = async (sql, params) => (await pool.execute(sql, params))[0]
@@ -60,7 +59,7 @@ export async function crearAlmacenMysql(env) {
       ]),
     sesion: (hash) => uno('SELECT tokenHash, usuarioId, dispositivo, creado, visto, caduca FROM sesiones WHERE tokenHash = ?', [hash]),
     sesionesDe: (usuarioId) =>
-      ejecutar('SELECT tokenHash, dispositivo, creado, visto FROM sesiones WHERE usuarioId = ? ORDER BY visto DESC', [usuarioId]),
+      ejecutar('SELECT tokenHash, dispositivo, creado, visto, caduca FROM sesiones WHERE usuarioId = ? ORDER BY visto DESC', [usuarioId]),
     /** Apunta algo en la actividad de la cuenta y deja solo las 100 últimas. */
     async anotar(usuarioId, tipo, dispositivo, momento) {
       await ejecutar('INSERT INTO actividad (usuarioId, momento, tipo, dispositivo) VALUES (?, ?, ?, ?)', [usuarioId, momento, tipo, dispositivo])
@@ -82,6 +81,8 @@ export async function crearAlmacenMysql(env) {
     async borrarLlave(usuarioId, id) {
       return (await ejecutar('DELETE FROM llaves WHERE idHash = ? AND usuarioId = ?', [sha(id), usuarioId])).affectedRows > 0
     },
+    /** Borra todas las llaves de la cuenta y dice cuántas había. */
+    borrarLlavesDe: async (usuarioId) => (await ejecutar('DELETE FROM llaves WHERE usuarioId = ?', [usuarioId])).affectedRows,
     /** Un error de la web: si ya estaba (misma firma), se cuenta una vez más. Quedan los 500 más recientes. */
     async anotarError(e) {
       await ejecutar(
@@ -170,6 +171,7 @@ function transaccion(con, usuarioId, revInicial) {
       }
     },
     fijarRev: (rev) => con.query('UPDATE usuarios SET rev = ? WHERE id = ?', [rev, usuarioId]),
+    contar: async (tabla) => Number((await con.query(`SELECT COUNT(*) AS n FROM ${id(tabla)} WHERE usuarioId = ?`, [usuarioId]))[0][0].n),
     async leer(tabla, desde, hasta) {
       const [filas] = await con.query(
         `SELECT ${columnas(tabla).map(id).join(', ')} FROM ${id(tabla)} WHERE usuarioId = ? AND rev > ? AND rev <= ? ORDER BY rev`,
@@ -180,22 +182,27 @@ function transaccion(con, usuarioId, revInicial) {
   }
 }
 
-async function migrar(pool) {
-  await pool.query(
+/** Las migraciones van por una conexión aparte, la única que admite varias sentencias seguidas (los .sql las tienen). */
+async function migrar(datos) {
+  const con = await mysql.createConnection({ ...datos, multipleStatements: true, charset: 'utf8mb4' })
+  try {
+    await aplicarMigraciones(con)
+  } finally {
+    await con.end()
+  }
+}
+
+async function aplicarMigraciones(con) {
+  await con.query(
     'CREATE TABLE IF NOT EXISTS schema_migrations (version VARCHAR(64) NOT NULL PRIMARY KEY, applied_at BIGINT NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4',
   )
-  const [filas] = await pool.query('SELECT version FROM schema_migrations')
+  const [filas] = await con.query('SELECT version FROM schema_migrations')
   const hechas = new Set(filas.map((f) => f.version))
   const carpeta = join(dirname(fileURLToPath(import.meta.url)), 'migraciones')
   for (const archivo of readdirSync(carpeta).filter((f) => f.endsWith('.sql')).sort()) {
     if (hechas.has(archivo)) continue
-    const con = await pool.getConnection()
-    try {
-      await con.query(readFileSync(join(carpeta, archivo), 'utf8'))
-      await con.query('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)', [archivo, Date.now()])
-      console.log(`Migración aplicada: ${archivo}`)
-    } finally {
-      con.release()
-    }
+    await con.query(readFileSync(join(carpeta, archivo), 'utf8'))
+    await con.query('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)', [archivo, Date.now()])
+    console.log(`Migración aplicada: ${archivo}`)
   }
 }
