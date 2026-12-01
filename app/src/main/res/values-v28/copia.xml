@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 9 o posterior: copia cifrada o al pasar a un móvil nuevo (backup_rules.xml y data_extraction_rules.xml). -->
+    <bool name="permitir_copia">true</bool>
+</resources>

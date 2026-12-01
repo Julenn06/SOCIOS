@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Android 12+: copia en la nube y transferencia entre dispositivos de la base de datos de socios. -->
+<!-- Android 12+: copia en la nube (solo si va cifrada con el bloqueo de pantalla) y transferencia entre dispositivos
+     de la base de datos de socios. -->
 <data-extraction-rules>
-    <cloud-backup>
+    <cloud-backup disableIfNoEncryptionCapabilities="true">
         <include domain="database" path="." />
     </cloud-backup>
     <device-transfer>

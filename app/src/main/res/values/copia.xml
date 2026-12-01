@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 8 no entiende requireFlags en backup_rules.xml: con la copia permitida, `adb backup` sacaría la base de
+         datos sin cifrar y saltándose el bloqueo de la app. Ahí no hay copia de seguridad; desde Android 9, sí
+         (values-v28). -->
+    <bool name="permitir_copia">false</bool>
+</resources>
