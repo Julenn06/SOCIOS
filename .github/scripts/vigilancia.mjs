@@ -107,14 +107,27 @@ const seguro = {
   navegador: (v) => (/^[A-Za-z ]{1,20}( en [A-Za-z]{1,12})?( \(instalada\))?$/.test(v ?? '') ? v : '—')
 };
 const MARCA = /<!-- hasta:(\d+) -->/g;
+/** Lo escribió este script (con GITHUB_TOKEN) o alguien con permisos en el repositorio. */
+const deConfianza = (x) =>
+  x?.user?.login === 'github-actions[bot]' || ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(x?.author_association);
 
 async function avisarErrores() {
   const abierto = await issueAbierto(ETIQUETA_ERRORES);
   // Desde lo último que se contó en el issue abierto o, si no hay, desde hace una hora.
   let desde = Date.now() - 3600_000;
   if (abierto) {
-    const textos = [abierto.body, ...(await github('GET', `/issues/${abierto.number}/comments?per_page=100`)).map((c) => c.body)];
+    // Solo cuentan las marcas que pone este script (o alguien del repositorio): el repositorio es público y cualquiera
+    // puede comentar, y una marca con una hora futura callaría los avisos. Tampoco vale una hora por delante de ahora.
+    // Todas las páginas: con más de 100 comentarios, las marcas nuevas están en las últimas.
+    const comentarios = [];
+    for (let pagina = 1; pagina <= 30; pagina++) {
+      const trozo = await github('GET', `/issues/${abierto.number}/comments?per_page=100&page=${pagina}`);
+      comentarios.push(...trozo);
+      if (trozo.length < 100) break;
+    }
+    const textos = [abierto, ...comentarios].filter(deConfianza).map((x) => x.body);
     for (const t of textos) for (const m of String(t ?? '').matchAll(MARCA)) desde = Math.max(desde, Number(m[1]));
+    desde = Math.min(desde, Date.now());
   }
   const r = await pedir(`${API}/api/errores?desde=${desde}`, { headers: { Authorization: `Clave ${CLAVE_ERRORES}` } });
   if (!r.ok) throw new Error(`No se han podido leer los errores: ${r.status}`);
