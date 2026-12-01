@@ -97,14 +97,14 @@ test('cambiar el nombre y la contraseña, y restablecerla con la contraseña de 
   // La contraseña: con la actual mal, no; bien, sí, y las demás sesiones se cierran.
   assert.equal((await pedir('POST', '/api/cuenta/contrasena', { actual: 'no-es-esta', nueva: 'segunda-1234' }, { token: t, ip: '10.0.6.4' })).estado, 403)
   assert.equal((await pedir('POST', '/api/cuenta/contrasena', { actual: 'primera-1234', nueva: 'corta' }, { token: t, ip: '10.0.6.4' })).estado, 400)
-  assert.equal((await pedir('POST', '/api/cuenta/contrasena', { actual: 'primera-1234', nueva: 'segunda-1234' }, { token: t, ip: '10.0.6.4' })).estado, 204)
+  assert.equal((await pedir('POST', '/api/cuenta/contrasena', { actual: 'primera-1234', nueva: 'segunda-1234' }, { token: t, ip: '10.0.6.4' })).estado, 200)
   assert.equal((await pedir('GET', '/api/cuenta', undefined, { token: otro.cuerpo.token })).estado, 401)
   assert.equal((await pedir('GET', '/api/cuenta', undefined, { token: t })).estado, 200)
   assert.equal((await pedir('POST', '/api/sesion', { nombre: 'aitor pérez', contrasena: 'segunda-1234' }, { ip: '10.0.6.5' })).estado, 200)
 
   // Restablecerla sin recordar la actual: solo con la contraseña de registro buena.
   assert.equal((await pedir('POST', '/api/cuenta/contrasena', { claveRegistro: 'mala', nueva: 'tercera-1234' }, { token: t, ip: '10.0.6.6' })).estado, 403)
-  assert.equal((await pedir('POST', '/api/cuenta/contrasena', { claveRegistro: 'clave de prueba', nueva: 'tercera-1234' }, { token: t, ip: '10.0.6.6' })).estado, 204)
+  assert.equal((await pedir('POST', '/api/cuenta/contrasena', { claveRegistro: 'clave de prueba', nueva: 'tercera-1234' }, { token: t, ip: '10.0.6.6' })).estado, 200)
   assert.equal((await pedir('POST', '/api/sesion', { nombre: 'Aitor Perez', contrasena: 'tercera-1234' }, { ip: '10.0.6.7' })).estado, 200)
   // Sin sesión no se puede.
   assert.equal((await pedir('POST', '/api/cuenta/contrasena', { claveRegistro: 'clave de prueba', nueva: 'cuarta-1234' })).estado, 401)
@@ -116,6 +116,38 @@ test('tras muchos fallos con una cuenta, espera aunque cambie de IP', async () =
   const r = await pedir('POST', '/api/sesion', { nombre: 'MIREN', contrasena: 'la buena 123' }, { ip: '10.0.5.1' })
   assert.equal(r.estado, 429)
   assert.match(r.cuerpo.mensaje, /Espera unos minutos/)
+})
+
+test('muchos fallos a la vez contra una cuenta no se cuelan: pasan 10 y los demás esperan', async () => {
+  await pedir('POST', '/api/registro', { claveRegistro: 'clave de prueba', nombre: 'Rafaga', contrasena: 'la buena 123' }, { ip: '10.0.13.1' })
+  const respuestas = await Promise.all(
+    Array.from({ length: 30 }, (_, i) => pedir('POST', '/api/sesion', { nombre: 'rafaga', contrasena: `mala ${i}` }, { ip: `10.0.14.${i}` })),
+  )
+  assert.equal(respuestas.filter((r) => r.estado === 401).length, 10)
+  assert.equal(respuestas.filter((r) => r.estado === 429).length, 20)
+  // Y desde una sola IP, como mucho 20 aunque lleguen todas a la vez.
+  const unaIp = await Promise.all(
+    Array.from({ length: 30 }, (_, i) => pedir('POST', '/api/sesion', { nombre: `nadie ${i}`, contrasena: 'x' }, { ip: '10.0.15.1' })),
+  )
+  assert.equal(unaIp.filter((r) => r.estado === 401).length, 20)
+})
+
+test('con una sesión, probar la contraseña actual también tiene límite por cuenta aunque cambie la IP', async () => {
+  const t = (await pedir('POST', '/api/registro', { claveRegistro: 'clave de prueba', nombre: 'Robada', contrasena: 'la buena 123' }, { ip: '10.0.17.1' })).cuerpo.token
+  for (let i = 0; i < 10; i++) {
+    assert.equal((await pedir('POST', '/api/cuenta/contrasena', { actual: `mala ${i}`, nueva: 'otra buena 123' }, { token: t, ip: `10.0.18.${i}` })).estado, 403)
+  }
+  assert.equal((await pedir('DELETE', '/api/cuenta', { contrasena: 'la buena 123' }, { token: t, ip: '10.0.19.1' })).estado, 429)
+  assert.equal((await pedir('POST', '/api/cuenta/contrasena', { actual: 'la buena 123', nueva: 'otra buena 123' }, { token: t, ip: '10.0.19.2' })).estado, 429)
+})
+
+test('entrar bien no gasta intentos, y un nombre enorme no se guarda como cuenta bloqueada', async () => {
+  await pedir('POST', '/api/registro', { claveRegistro: 'clave de prueba', nombre: 'Constante', contrasena: 'la buena 123' }, { ip: '10.0.16.1' })
+  for (let i = 0; i < 25; i++) {
+    assert.equal((await pedir('POST', '/api/sesion', { nombre: 'constante', contrasena: 'la buena 123' }, { ip: '10.0.16.2' })).estado, 200)
+  }
+  const enorme = await pedir('POST', '/api/sesion', { nombre: 'ﷺ'.repeat(2000), contrasena: 'x' }, { ip: '10.0.16.3' })
+  assert.equal(enorme.estado, 401)
 })
 
 test('sin sesión no hay datos, y solo la web propia puede llamar desde el navegador', async () => {

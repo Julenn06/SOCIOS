@@ -165,3 +165,38 @@ test('los errores de la web se guardan sin datos personales y solo los ve quien 
   assert.ok(r.cuerpo.errores.some((e) => e.tipo === 'csp' && e.mensaje === 'style-src bloqueó inline'))
   assert.equal((await pedir('GET', `/api/errores?desde=${promesa.ultimo + 1e6}`, undefined, { ip: '10.9.3.2', cabeceras: clave })).cuerpo.errores.length, 0)
 })
+
+test('cambiar o restablecer la contraseña borra las llaves: quien tuvo una sesión no puede volver a entrar con la suya', async () => {
+  const tA = await cuentaNueva('Victima', '10.9.9.1')
+  const tB = (await pedir('POST', '/api/sesion', { nombre: 'victima', contrasena: 'una contraseña larga' }, { ip: '10.9.9.2' })).cuerpo.token
+  const op = await pedir('POST', '/api/llaves/opciones', {}, { token: tB })
+  const intrusa = autenticador()
+  assert.equal((await pedir('POST', '/api/llaves', intrusa.crear(op.cuerpo.reto), { token: tB })).estado, 201)
+
+  const cambio = await pedir('POST', '/api/cuenta/contrasena', { actual: 'una contraseña larga', nueva: 'otra contraseña larga' }, { token: tA, ip: '10.9.9.1' })
+  assert.equal(cambio.estado, 200)
+  assert.equal(cambio.cuerpo.llavesBorradas, 1)
+  assert.equal((await pedir('GET', '/api/cuenta', undefined, { token: tB })).estado, 401)
+  const reto = (await pedir('POST', '/api/sesion/llave/opciones', {}, { ip: '10.9.9.3' })).cuerpo.reto
+  const entrada = await pedir('POST', '/api/sesion/llave', intrusa.firmar(reto, op.cuerpo.usuario), { ip: '10.9.9.3' })
+  assert.equal(entrada.estado, 401)
+  assert.equal(entrada.cuerpo.error, 'llave_desconocida')
+
+  // Lo mismo al restablecerla con la contraseña de registro.
+  const op2 = await pedir('POST', '/api/llaves/opciones', {}, { token: tA })
+  assert.equal((await pedir('POST', '/api/llaves', autenticador().crear(op2.cuerpo.reto), { token: tA })).estado, 201)
+  const r = await pedir('POST', '/api/cuenta/contrasena', { claveRegistro: 'clave de prueba', nueva: 'tercera contraseña' }, { token: tA, ip: '10.9.9.4' })
+  assert.equal(r.cuerpo.llavesBorradas, 1)
+  assert.deepEqual((await pedir('GET', '/api/llaves', undefined, { token: tA })).cuerpo.llaves, [])
+})
+
+test('una llave que ya es de otra cuenta no se guarda encima', async () => {
+  const t1 = await cuentaNueva('Primera Llave', '10.9.8.1')
+  const t2 = await cuentaNueva('Segunda Llave', '10.9.8.2')
+  const a = autenticador()
+  assert.equal((await pedir('POST', '/api/llaves', a.crear((await pedir('POST', '/api/llaves/opciones', {}, { token: t1 })).cuerpo.reto), { token: t1 })).estado, 201)
+  const otra = await pedir('POST', '/api/llaves', a.crear((await pedir('POST', '/api/llaves/opciones', {}, { token: t2 })).cuerpo.reto), { token: t2 })
+  assert.equal(otra.estado, 409)
+  assert.equal(otra.cuerpo.error, 'llave_repetida')
+  assert.equal((await pedir('GET', '/api/llaves', undefined, { token: t1 })).cuerpo.llaves.length, 1)
+})

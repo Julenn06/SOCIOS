@@ -117,6 +117,11 @@ function limitador(max, ms) {
       if (!v || ahora - v.t > ms) mapa.set(clave, { n: 1, t: ahora })
       else v.n++
     },
+    /** Devuelve un intento contado por adelantado que al final salió bien. */
+    descontar(clave) {
+      const v = mapa.get(clave)
+      if (v && v.n > 0) v.n--
+    },
     olvidar: (clave) => mapa.delete(clave),
   }
 }
@@ -128,6 +133,47 @@ const fallosPorCuenta = limitador(10, 15 * 60_000)
 // Informes de errores de la web: los que pasen de aquí se descartan sin avisar.
 const erroresPorIp = limitador(30, 10 * 60_000)
 const MAX_LLAVES = 20
+
+/** La clave de un nombre de cuenta, o '' si no cabe en la columna nombreClave (no puede ser de ninguna cuenta). */
+const claveSiCabe = (nombre) => {
+  const clave = typeof nombre === 'string' && nombre.length <= 400 ? claveNombre(nombre) : ''
+  return [...clave].length <= 80 ? clave : ''
+}
+
+// Una sincronización por cuenta a la vez. Las demás de la misma cuenta esperan aquí, sin ocupar una conexión de la base
+// de datos mientras esperan el bloqueo de la cuenta; si ya hay demasiadas esperando, se pide que lo intente luego.
+const MAX_SINCRONIZACIONES_POR_CUENTA = 3
+const sincronizando = new Map()
+async function enTurno(usuarioId, fn) {
+  const cola = sincronizando.get(usuarioId) ?? { ultima: Promise.resolve(), n: 0 }
+  if (cola.n >= MAX_SINCRONIZACIONES_POR_CUENTA) {
+    throw new ErrorPeticion(429, 'ocupado', 'Hay otra sincronización de esta cuenta en marcha. Se intentará de nuevo en un momento')
+  }
+  cola.n++
+  sincronizando.set(usuarioId, cola)
+  const turno = cola.ultima.then(fn)
+  cola.ultima = turno.catch(() => {})
+  try {
+    return await turno
+  } finally {
+    if (--cola.n === 0) sincronizando.delete(usuarioId)
+  }
+}
+
+/**
+ * Cuenta un intento de contraseña antes de comprobarla (que tarda): así varias peticiones a la vez no se cuelan entre
+ * la comprobación del límite y la cuenta. Si sale bien, o falla la base de datos, se devuelve.
+ */
+function contarIntento(ip, clave) {
+  accesoPorIp.contar(ip)
+  if (clave) fallosPorCuenta.contar(clave)
+  return {
+    devolver() {
+      accesoPorIp.descontar(ip)
+      if (clave) fallosPorCuenta.descontar(clave)
+    },
+  }
+}
 
 const demasiados = () => new ErrorPeticion(429, 'demasiados_intentos', 'Demasiados intentos. Espera unos minutos y vuelve a probar')
 
@@ -206,6 +252,7 @@ async function abrirSesion({ almacen, ctx }, usuario, cuerpo, tipo) {
   const d = dispositivo(cuerpo.dispositivo)
   const fallos = tipo === 'entrada' || tipo === 'llave' ? fallosDesdeUltimaEntrada(await almacen.actividad(usuario.id, 100)) : 0
   await almacen.crearSesion({ tokenHash: hashToken(token), usuarioId: usuario.id, dispositivo: d, creado: ahora, visto: ahora, caduca: ahora + SESION_MS })
+  ctx.sesionNueva = hashToken(token)
   await almacen.tocarAcceso(usuario.id, ahora)
   await almacen.anotar(usuario.id, tipo, d, ahora)
   if (cuerpo.modo === 'cookie') {
@@ -273,15 +320,24 @@ const rutas = {
 
   'POST /api/sesion': async (c) => {
     const cuerpo = await leerJson(c.req, MAX_CUERPO_CUENTA)
-    const clave = claveNombre(cuerpo.nombre)
-    if (accesoPorIp.pasado(c.ip) || fallosPorCuenta.pasado(clave)) throw demasiados()
-    const usuario = clave ? await c.almacen.usuarioPorClave(clave) : null
-    if (!(await comprobarContrasena(String(cuerpo.contrasena ?? ''), usuario?.contrasena))) {
-      accesoPorIp.contar(c.ip)
-      fallosPorCuenta.contar(clave)
+    // Una clave más larga que la columna (nombreClave, 80) no es de ninguna cuenta: no se busca ni se guarda en el
+    // limitador, que si no se llenaría de nombres enormes inventados.
+    const clave = claveSiCabe(cuerpo.nombre)
+    if (accesoPorIp.pasado(c.ip) || (clave && fallosPorCuenta.pasado(clave))) throw demasiados()
+    const intento = contarIntento(c.ip, clave)
+    let usuario, buena
+    try {
+      usuario = clave ? await c.almacen.usuarioPorClave(clave) : null
+      buena = await comprobarContrasena(String(cuerpo.contrasena ?? ''), usuario?.contrasena)
+    } catch (e) {
+      intento.devolver() // un fallo de la base de datos no es un intento fallido
+      throw e
+    }
+    if (!buena) {
       if (usuario) await c.almacen.anotar(usuario.id, 'fallo', dispositivo(cuerpo.dispositivo), Date.now())
       throw new ErrorPeticion(401, 'credenciales', 'El nombre o la contraseña no son correctos')
     }
+    intento.devolver()
     fallosPorCuenta.olvidar(clave)
     return abrirSesion(c, usuario, cuerpo, 'entrada')
   },
@@ -297,6 +353,8 @@ const rutas = {
     c.ctx.cabeceras['Set-Cookie'] = QUITAR_COOKIE
     const s = await sesionDe(c)
     await c.almacen.borrarSesion(s.hash)
+    // sesionDe pudo renovar la cookie; al salir se quita siempre.
+    c.ctx.cabeceras['Set-Cookie'] = QUITAR_COOKIE
     return [204]
   },
 
@@ -310,12 +368,20 @@ const rutas = {
   'DELETE /api/cuenta': async (c) => {
     const s = await sesionDe(c)
     const cuerpo = await leerJson(c.req, MAX_CUERPO_CUENTA)
-    if (accesoPorIp.pasado(c.ip)) throw demasiados()
-    const u = await c.almacen.usuario(s.usuarioId)
-    if (!u || !(await comprobarContrasena(String(cuerpo.contrasena ?? ''), u.contrasena))) {
-      accesoPorIp.contar(c.ip)
-      throw new ErrorPeticion(403, 'credenciales', 'La contraseña no es correcta')
+    // Con la sesión, también por cuenta: quien tenga una sesión robada no puede probar contraseñas cambiando de IP.
+    const porCuenta = `id:${s.usuarioId}`
+    if (accesoPorIp.pasado(c.ip) || fallosPorCuenta.pasado(porCuenta)) throw demasiados()
+    const intento = contarIntento(c.ip, porCuenta)
+    let u, buena
+    try {
+      u = await c.almacen.usuario(s.usuarioId)
+      buena = Boolean(u) && (await comprobarContrasena(String(cuerpo.contrasena ?? ''), u.contrasena))
+    } catch (e) {
+      intento.devolver()
+      throw e
     }
+    if (!buena) throw new ErrorPeticion(403, 'credenciales', 'La contraseña no es correcta')
+    intento.devolver()
     await c.almacen.borrarUsuario(u.id)
     c.ctx.cabeceras['Set-Cookie'] = QUITAR_COOKIE
     return [204]
@@ -332,33 +398,45 @@ const rutas = {
   },
 
   // Con la contraseña actual o, si no se recuerda, con la de registro (restablecerla). Hace falta la sesión abierta.
-  // Las demás sesiones se cierran: si alguien conocía la contraseña antigua, se queda fuera.
+  // Las demás sesiones y las llaves de acceso se borran: si alguien conocía la contraseña antigua (o tuvo una sesión
+  // abierta y creó su propia llave), se queda fuera.
   'POST /api/cuenta/contrasena': async (c) => {
     const s = await sesionDe(c)
     const cuerpo = await leerJson(c.req, MAX_CUERPO_CUENTA)
     const nueva = validarContrasena(cuerpo.nueva)
-    if (accesoPorIp.pasado(c.ip)) throw demasiados()
-    const u = await c.almacen.usuario(s.usuarioId)
-    if (!u) throw new ErrorPeticion(401, 'sin_sesion', 'Inicia sesión')
+    const porCuenta = `id:${s.usuarioId}`
+    if (accesoPorIp.pasado(c.ip) || fallosPorCuenta.pasado(porCuenta)) throw demasiados()
+    const intento = contarIntento(c.ip, porCuenta)
     const restablecer = cuerpo.claveRegistro !== undefined
-    if (restablecer) {
-      if (!esClaveRegistro(cuerpo.claveRegistro, env.CLAVE_REGISTRO)) {
-        accesoPorIp.contar(c.ip)
-        throw new ErrorPeticion(403, 'clave_registro', 'La contraseña de registro no es correcta')
-      }
-    } else if (!(await comprobarContrasena(String(cuerpo.actual ?? ''), u.contrasena))) {
-      accesoPorIp.contar(c.ip)
-      throw new ErrorPeticion(403, 'credenciales', 'La contraseña actual no es correcta')
+    let u, buena
+    try {
+      u = await c.almacen.usuario(s.usuarioId)
+      buena = restablecer ? esClaveRegistro(cuerpo.claveRegistro, env.CLAVE_REGISTRO) : Boolean(u) && (await comprobarContrasena(String(cuerpo.actual ?? ''), u.contrasena))
+    } catch (e) {
+      intento.devolver()
+      throw e
     }
+    if (!u) {
+      intento.devolver()
+      throw new ErrorPeticion(401, 'sin_sesion', 'Inicia sesión')
+    }
+    if (!buena && restablecer) throw new ErrorPeticion(403, 'clave_registro', 'La contraseña de registro no es correcta')
+    if (!buena) throw new ErrorPeticion(403, 'credenciales', 'La contraseña actual no es correcta')
+    intento.devolver()
+    // Primero lo que deja fuera (si algo falla a medias, la cuenta queda más cerrada, no menos) y las sesiones al final,
+    // para que tampoco quede ninguna que se abriera mientras tanto con la contraseña antigua.
+    const llavesBorradas = await c.almacen.borrarLlavesDe(u.id)
     await c.almacen.cambiarContrasena(u.id, await cifrarContrasena(nueva))
     await c.almacen.cerrarOtrasSesiones(u.id, s.hash)
     await c.almacen.anotar(u.id, restablecer ? 'restablecida' : 'contrasena', s.dispositivo, Date.now())
-    return [204]
+    return { llavesBorradas }
   },
 
   'GET /api/sesiones': async (c) => {
     const s = await sesionDe(c)
-    const sesiones = await c.almacen.sesionesDe(s.usuarioId)
+    // Las caducadas ya no sirven aunque sigan guardadas hasta la limpieza de cada hora: no se enseñan.
+    const ahora = Date.now()
+    const sesiones = (await c.almacen.sesionesDe(s.usuarioId)).filter((x) => Number(x.caduca) >= ahora)
     return {
       sesiones: sesiones.map((x) => ({
         id: idSesion(x.tokenHash),
@@ -419,10 +497,22 @@ const rutas = {
     const nueva = comprobarCreacion(cuerpo, s.usuarioId, ORIGENES)
     const llaves = await c.almacen.llavesDe(s.usuarioId)
     if (llaves.length >= MAX_LLAVES) throw new ErrorPeticion(409, 'demasiadas_llaves', `Como mucho ${MAX_LLAVES} llaves de acceso: borra alguna que ya no uses`)
-    if (llaves.some((l) => l.id === nueva.id)) throw new ErrorPeticion(409, 'llave_repetida', 'Esa llave de acceso ya está guardada')
+    // El id de una llave es único en todo el servidor: si ya es de otra cuenta, no se guarda encima.
+    if (llaves.some((l) => l.id === nueva.id) || (await c.almacen.llave(nueva.id))) throw new ErrorPeticion(409, 'llave_repetida', 'Esa llave de acceso ya está guardada')
     const ahora = Date.now()
     const llave = { ...nueva, usuarioId: s.usuarioId, nombre: dispositivo(cuerpo.dispositivo) || s.dispositivo, creada: ahora }
-    await c.almacen.guardarLlave(llave)
+    try {
+      await c.almacen.guardarLlave(llave)
+    } catch (e) {
+      // Dos altas a la vez con el mismo id (la comprobación de arriba no lo ve).
+      if (e?.code === 'ER_DUP_ENTRY') throw new ErrorPeticion(409, 'llave_repetida', 'Esa llave de acceso ya está guardada')
+      throw e
+    }
+    // Si mientras tanto se cerró esta sesión (por ejemplo, al cambiar la contraseña), la llave no se queda.
+    if (!(await c.almacen.sesion(s.hash))) {
+      await c.almacen.borrarLlave(s.usuarioId, llave.id)
+      throw new ErrorPeticion(401, 'sin_sesion', 'Inicia sesión')
+    }
     await c.almacen.anotar(s.usuarioId, 'llave_nueva', llave.nombre, ahora)
     return [201, { id: llave.id, nombre: llave.nombre, creada: ahora }]
   },
@@ -465,7 +555,14 @@ const rutas = {
       throw e
     }
     await c.almacen.tocarLlave(llave.id, contador, Date.now())
-    return abrirSesion(c, usuario, cuerpo, 'llave')
+    const abierta = await abrirSesion(c, usuario, cuerpo, 'llave')
+    // Si la llave se borró mientras tanto (por ejemplo, al cambiar la contraseña), la sesión nueva tampoco vale.
+    if (!(await c.almacen.llave(llave.id))) {
+      await c.almacen.borrarSesion(c.ctx.sesionNueva)
+      c.ctx.cabeceras['Set-Cookie'] = QUITAR_COOKIE
+      throw new ErrorPeticion(401, 'llave_desconocida', 'Esta llave de acceso ya no vale. Entra con la contraseña')
+    }
+    return abierta
   },
 
   // --- errores de la web (errores.js) ---
@@ -499,7 +596,7 @@ const rutas = {
 
   'POST /api/sincronizar': async (c) => {
     const s = await sesionDe(c)
-    return sincronizar(c.almacen, s.usuarioId, await leerJson(c.req, MAX_CUERPO))
+    return enTurno(s.usuarioId, async () => sincronizar(c.almacen, s.usuarioId, await leerJson(c.req, MAX_CUERPO)))
   },
 }
 

@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { crearAlmacenMemoria } from '../almacen-memoria.js'
-import { sincronizar, VENTANA } from '../sincronizacion.js'
+import { MAX_FILAS, sincronizar, VENTANA } from '../sincronizacion.js'
 
 const AHORA = 1_800_000_000_000
 const socio = (id, extra = {}) => ({
@@ -150,4 +150,14 @@ test('las horas por campo se validan y no pasan de ahora', async () => {
   const r = await sincronizar(a, 'u1', { desde: 0, cambios: { socios: [socio('s1', { campos: { notas: AHORA + 1e9, inventado: 5 } })] } }, AHORA)
   assert.equal(r.cambios.socios[0].campos.notas, AHORA)
   assert.equal(r.cambios.socios[0].campos.inventado, undefined)
+})
+
+test('una cuenta no puede pasar del máximo de registros por tabla, pero sí cambiar los que ya tiene', async () => {
+  const a = await cuenta()
+  await sincronizar(a, 'u1', { desde: 0, cambios: { socios: [socio('s1')] } }, AHORA)
+  // Se finge que la tabla ya está llena.
+  const llena = { ...a, transaccion: (id, fn) => a.transaccion(id, (tx) => fn({ ...tx, contar: async () => MAX_FILAS })) }
+  await assert.rejects(sincronizar(llena, 'u1', { desde: 0, cambios: { socios: [socio('s2')] } }, AHORA), { estado: 413, codigo: 'cuota' })
+  const cambio = await sincronizar(llena, 'u1', { desde: 0, cambios: { socios: [socio('s1', { nombreSocio: 'Otra', modificado: 20 })] } }, AHORA)
+  assert.equal(cambio.cambios.socios[0].nombreSocio, 'Otra')
 })

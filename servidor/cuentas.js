@@ -35,7 +35,8 @@ export const claveNombre = (nombre) =>
 export function validarNombre(nombre) {
   const visible = nombreVisible(nombre)
   const largo = [...visible].length
-  if (largo < NOMBRE_MIN || largo > NOMBRE_MAX || !/[\p{L}\p{N}]/u.test(visible)) {
+  // La clave (sin tildes, con algunos signos descompuestos) tiene que caber en su columna, nombreClave VARCHAR(80).
+  if (largo < NOMBRE_MIN || largo > NOMBRE_MAX || !/[\p{L}\p{N}]/u.test(visible) || [...claveNombre(visible)].length > 80) {
     throw new ErrorPeticion(400, 'nombre', `Escribe tu nombre (de ${NOMBRE_MIN} a ${NOMBRE_MAX} letras)`)
   }
   return visible

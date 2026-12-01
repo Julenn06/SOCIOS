@@ -72,6 +72,11 @@ export function crearAlmacenMemoria() {
       llaves.delete(id)
       return true
     },
+    async borrarLlavesDe(usuarioId) {
+      let n = 0
+      for (const [k, l] of llaves) if (l.usuarioId === usuarioId) llaves.delete(k), n++
+      return n
+    },
     async anotarError(e) {
       const ya = errores.get(e.firma)
       if (ya) Object.assign(ya, { veces: ya.veces + 1, ultimo: e.momento })
@@ -105,6 +110,7 @@ export function crearAlmacenMemoria() {
             for (const f of filas) tablas[tabla].set(f[TABLAS[tabla].clave], structuredClone(f))
           },
           fijarRev: async (rev) => void (u.rev = rev),
+          contar: async (tabla) => tablas[tabla].size,
           leer: async (tabla, desde, hasta) =>
             [...tablas[tabla].values()].filter((f) => f.rev > desde && f.rev <= hasta).sort((a, b) => a.rev - b.rev),
         })

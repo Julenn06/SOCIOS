@@ -20,6 +20,8 @@ import { ErrorPeticion } from './cuentas.js'
 
 export const MAX_CAMBIOS = 5000
 export const VENTANA = 5000
+/** Como mucho tantos registros por tabla en una cuenta (contando los borrados): de sobra para años de uso normal. */
+export const MAX_FILAS = 50_000
 // Los ajustes que viajan con la cuenta. El bloqueo con huella no: es de cada dispositivo.
 const AJUSTES = new Set(['tema', 'ultimaCuota', 'pendientesOcultos'])
 
@@ -197,6 +199,10 @@ export async function sincronizar(almacen, usuarioId, peticion, ahora = Date.now
       if (!filas.length) continue
       const clave = TABLAS[tabla].clave
       const actuales = await tx.actuales(tabla, filas.map((f) => f[clave]))
+      const nuevas = filas.length - actuales.size
+      if (nuevas > 0 && (await tx.contar(tabla)) + nuevas > MAX_FILAS) {
+        throw new ErrorPeticion(413, 'cuota', `La cuenta ya tiene el máximo de ${MAX_FILAS} registros en ${tabla}`)
+      }
       // A igualdad gana lo que ya hay: así un dispositivo que reenvía lo mismo no genera revisiones nuevas.
       const ganadoras = filas.map((f) => fusionar(tabla, actuales.get(f[clave]), f)).filter(Boolean)
       for (const f of ganadoras) f.rev = ++rev
