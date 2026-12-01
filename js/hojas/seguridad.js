@@ -3,7 +3,7 @@
 // que ha pasado con ella (entradas, intentos fallidos, cambios de nombre o de contraseña). Lo cuenta el servidor
 // (servidor/server.js: /api/llaves, /api/sesiones y /api/actividad).
 import { abrirHoja, cabeceraPanel, dialogo } from '../paneles.js';
-import { html } from '../componentes.js';
+import { crearCampo, html } from '../componentes.js';
 import { mostrarAviso } from '../avisos.js';
 import { esc } from '../formato.js';
 import { momentoRelativo } from '../fechas.js';
@@ -187,7 +187,8 @@ export function abrirSeguridad() {
             titulo: `¿Cerrar la sesión de ${sesion.dispositivo || 'ese dispositivo'}?`,
             mensaje: 'Allí tendrá que volver a entrar con tu nombre y tu contraseña. Lo que no se hubiera subido todavía desde ese dispositivo se quedará en él hasta entonces.',
             boton: 'Cerrar sesión',
-            hacer: () => cerrarSesionDe(sesion.id),
+            conContrasena: true,
+            hacer: (contrasena) => cerrarSesionDe(sesion.id, contrasena),
             hecho: 'Sesión cerrada en ese dispositivo'
           });
         });
@@ -207,11 +208,17 @@ export function abrirSeguridad() {
           </div>`);
       }
 
-      function confirmar({ icono = 'close', titulo, mensaje, boton, hacer, hecho }) {
+      // [conContrasena]: pide la contraseña de la cuenta (el servidor la exige para cerrar sesiones: quien tuviera una
+      // sesión robada no podría echar al dueño de sus dispositivos) y se la pasa a [hacer].
+      function confirmar({ icono = 'close', titulo, mensaje, boton, conContrasena = false, hacer, hecho }) {
+        const campo = conContrasena
+          ? crearCampo({ etiqueta: 'Tu contraseña', iconoCampo: 'lock', tipo: 'contrasena', autocompletar: 'current-password', maxLength: 200, nombre: 'contrasena-confirmar' })
+          : null;
         dialogo({
           icono,
           titulo,
           mensaje,
+          cuerpo: campo?.el ?? null,
           acciones: [
             { texto: 'Cancelar', segura: true },
             {
@@ -219,7 +226,8 @@ export function abrirSeguridad() {
               rojo: true,
               alPulsar: async () => {
                 try {
-                  await hacer();
+                  if (campo && !campo.valor()) throw new Error('Escribe tu contraseña para confirmarlo');
+                  await hacer(campo?.valor());
                   haptica.confirmar();
                   mostrarAviso(hecho, 'EXITO');
                 } catch (e) {
@@ -243,7 +251,8 @@ export function abrirSeguridad() {
           titulo: '¿Cerrar la sesión en los demás dispositivos?',
           mensaje: 'Solo seguirás dentro en este. Si crees que alguien sabe tu contraseña, cámbiala también en "Nombre y contraseña".',
           boton: 'Cerrar en los demás',
-          hacer: cerrarSesionesOtras,
+          conContrasena: true,
+          hacer: (contrasena) => cerrarSesionesOtras(contrasena),
           hecho: 'Sesiones cerradas en los demás dispositivos'
         });
       });
