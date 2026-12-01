@@ -130,6 +130,21 @@ async function avisarErrores() {
     desde = Math.min(desde, Date.now());
   }
   const r = await pedir(`${API}/api/errores?desde=${desde}`, { headers: { Authorization: `Clave ${CLAVE_ERRORES}` } });
+  // 403 (otra clave) o 503 (el servidor no tiene CLAVE_ERRORES): es la configuración, no una caída. Se avisa una vez con
+  // un issue y la vigilancia sigue en verde, en vez de fallar cada media hora hasta que se arregle.
+  if ((r.status === 403 || r.status === 503) && !SIN_ISSUES) {
+    console.log(`::warning::No se pueden leer los errores (${r.status}): revisa CLAVE_ERRORES`);
+    if (!abierto) {
+      await github('POST', '/issues', {
+        title: 'La vigilancia no puede leer los errores de la web',
+        labels: [ETIQUETA_ERRORES],
+        body: `\`GET /api/errores\` responde ${r.status}. La variable \`CLAVE_ERRORES\` del servidor (hPanel → ` +
+          'socios-api.jfl06studio.com → Node.js) tiene que existir y ser igual que el secreto `CLAVE_ERRORES` del repositorio ' +
+          '(servidor/README.md). Cierra este issue cuando esté arreglado.'
+      });
+    }
+    return;
+  }
   if (!r.ok) throw new Error(`No se han podido leer los errores: ${r.status}`);
   const errores = (await r.json()).errores;
   console.log(`${errores.length} errores nuevos desde ${new Date(desde).toISOString()}`);
