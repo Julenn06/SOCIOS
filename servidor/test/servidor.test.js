@@ -1,6 +1,7 @@
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import { connect } from 'node:net'
 
 process.env.NODE_ENV = 'test'
 process.env.CLAVE_REGISTRO = 'clave de prueba'
@@ -256,4 +257,22 @@ test('server.js se puede cargar con require(), como en Hostinger', () => {
     timeout: 20_000,
   })
   assert.equal(r.status, 0, r.stderr)
+})
+
+// Un destino como «//» no es una URL: antes se lanzaba fuera del try y Node cerraba el proceso.
+test('una dirección que no es una URL recibe un 400 y el servidor sigue en pie', async () => {
+  const { port } = server.address()
+  for (const destino of ['//', '/\\', '//:', '//[']) {
+    const respuesta = await new Promise((resolver, fallar) => {
+      let datos = ''
+      const peticion = `GET ${destino} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n`
+      const s = connect(port, '127.0.0.1', () => s.write(peticion))
+      s.on('data', (d) => (datos += d))
+      s.on('end', () => resolver(datos))
+      s.on('error', fallar)
+    })
+    assert.match(respuesta, /^HTTP\/1\.1 400 /, destino)
+    assert.match(respuesta, /"error":"ruta"/, destino)
+  }
+  assert.equal((await pedir('GET', '/api/salud')).estado, 200)
 })

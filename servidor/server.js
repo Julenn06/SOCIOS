@@ -600,15 +600,27 @@ const rutas = {
   },
 }
 
+// La ruta pedida; si el destino no es una dirección válida, un 400 en vez de un error.
+function rutaDe(url) {
+  try {
+    return new URL(url || '/', 'http://localhost').pathname
+  } catch {
+    throw new ErrorPeticion(400, 'ruta', 'Dirección no válida')
+  }
+}
+
 export const server = createServer(async (req, res) => {
   // La última entrada de X-Forwarded-For la pone el proxy de Hostinger; las anteriores las controla el cliente.
   // Comprobado en producción (2026-11-21): con un X-Forwarded-For falso, la última sigue siendo la IP real (la misma
   // que X-Real-IP), así que los límites de intentos van por persona y no se pueden saltar cambiando esa cabecera.
   const ip = req.headers['x-forwarded-for']?.toString().split(',').pop()?.trim() || req.socket.remoteAddress || ''
-  const ruta = new URL(req.url || '/', 'http://localhost').pathname
+  let ruta = ''
   // Lo que las rutas añaden a la respuesta (la cookie de la sesión).
   const ctx = { cabeceras: {} }
   try {
+    // Dentro del try: un destino que no es una URL (por ejemplo «//») lanzaría fuera de él, la promesa de esta función
+    // quedaría rechazada sin nadie que la recoja y Node 22 cerraría el proceso (y con él los límites de intentos).
+    ruta = rutaDe(req.url)
     if (req.method === 'OPTIONS') {
       return enviar(req, res, 204, undefined, {
         'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
@@ -647,4 +659,7 @@ setInterval(async () => {
   }
 }, 3600_000).unref()
 
+// Último recurso: una promesa rechazada que nadie recoge se anota en vez de cerrar el proceso, que guarda en memoria
+// los límites de intentos y los retos de las llaves de acceso.
+if (env.NODE_ENV !== 'test') process.on('unhandledRejection', (e) => console.error('Promesa rechazada sin recoger:', e))
 if (env.NODE_ENV !== 'test') server.listen(PORT, () => console.log(`Socios escuchando en ${PORT}`))
