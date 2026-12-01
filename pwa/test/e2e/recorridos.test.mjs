@@ -14,11 +14,13 @@ const PWA = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const WEB = 'http://localhost:8123';
 const API = 'http://localhost:3000';
 const CLAVE = 'clave de los recorridos';
+const CLAVE_ERRORES = 'clave de errores de los recorridos';
 const NOMBRE = 'Recorrido';
 const CONTRASENA = 'una contraseña de prueba';
 
 process.env.NODE_ENV = 'test';
 process.env.CLAVE_REGISTRO = CLAVE;
+process.env.CLAVE_ERRORES = CLAVE_ERRORES;
 process.env.ALLOWED_ORIGIN = WEB;
 process.env.DB_NAME = '';
 process.env.MYSQL_DATABASE = '';
@@ -231,7 +233,35 @@ test('crear una llave de acceso y entrar con ella sin contraseña', { skip: sinC
   await sinProblemas(b, 'la llave de acceso');
 });
 
-test('sin conexión la app se abre igual y saca el PDF', { skip: sinChrome, timeout: 60_000 }, async () => {
+test('cambiar el nombre y cerrar las otras sesiones piden la contraseña', { skip: sinChrome, timeout: 60_000 }, async () => {
+  const nube = `(await import('/js/nube.js'))`;
+  const mala = await b.evaluar(`(async () => { try { await ${nube}.cambiarNombre('Otro nombre', 'no es esta'); return 'cambiado'; } catch (e) { return e.codigo; } })()`);
+  assert.equal(mala, 'credenciales');
+  assert.equal(await b.evaluar(`(async () => ${nube}.cambiarNombre('Recorrido Dos', ${JSON.stringify(CONTRASENA)}))()`), 'Recorrido Dos');
+  assert.equal(await b.evaluar(`(async () => ${nube}.cambiarNombre(${JSON.stringify(NOMBRE)}, ${JSON.stringify(CONTRASENA)}))()`), NOMBRE);
+  // Los datos de este navegador quedan atados al id de la cuenta, que no cambia con el nombre.
+  const ids = await Promise.all([a, b].map((p) => p.evaluar(`(async () => (await import('/js/db.js')).prefs.leer('cuentaId'))()`)));
+  assert.ok(ids[0] && ids[0] === ids[1], `cuentaId: ${ids}`);
+
+  // Desde el primero, en Seguridad: el diálogo pide la contraseña y el segundo se queda fuera.
+  await a.evaluar(`(async () => { (await import('/js/hojas/seguridad.js')).abrirSeguridad(); })()`);
+  await a.esperar(`!!document.querySelector('[data-id="otras"]:not(.oculto)')`, { que: 'el botón de cerrar en los demás' });
+  await a.evaluar(`document.querySelector('[data-id="otras"]').click()`);
+  await a.esperar(`!!document.querySelector('dialog.dialogo[open] input[type="password"]')`, { que: 'la contraseña en el diálogo' });
+  await accesible(a, 'el diálogo de cerrar sesiones');
+  await a.evaluar(`(() => {
+    ${escribir}
+    const d = document.querySelector('dialog.dialogo[open]');
+    escribir(d.querySelector('input[type="password"]'), ${JSON.stringify(CONTRASENA)});
+    d.querySelector('.dialogo-acciones .rojo').click();
+  })()`);
+  await b.esperar(`(async () => { const n = ${nube}; await n.sincronizar(); return n.cuenta.estado === 'INACTIVA'; })()`, { que: 'el segundo, fuera' });
+  await a.esperar(sincronizado, { que: 'el primero sigue dentro' });
+  await a.evaluar(`(async () => { (await import('/js/paneles.js')).cerrarTodo(); await new Promise((r) => setTimeout(r, 600)); })()`);
+  await sinProblemas(a, 'cerrar las otras sesiones');
+});
+
+test('sin conexión la app se abre igual y saca el PDF',{ skip: sinChrome, timeout: 60_000 }, async () => {
   await a.conexion(false);
   await a.recargar();
   await a.esperar(listo, { que: 'la app sin conexión' });
@@ -247,7 +277,7 @@ test('sin conexión la app se abre igual y saca el PDF', { skip: sinChrome, time
 
 test('los errores llegan al servidor sin datos personales, y en todo el recorrido no ha habido ninguno más', { skip: sinChrome, timeout: 30_000 }, async () => {
   await a.evaluar(`(async () => (await import('/js/errores.js')).anotarError({ tipo: 'error', mensaje: 'Prueba con "Juan Pérez"', fuente: location.origin + '/js/prueba.js?token=1', linea: 3 }))()`);
-  const leer = async () => (await (await fetch(`${API}/api/errores`, { headers: { Authorization: `Clave ${CLAVE}` } })).json()).errores;
+  const leer = async () => (await (await fetch(`${API}/api/errores`, { headers: { Authorization: `Clave ${CLAVE_ERRORES}` } })).json()).errores;
   let errores = [];
   for (let i = 0; i < 40 && !errores.some((e) => e.mensaje.startsWith('Prueba')); i++) {
     await new Promise((r) => setTimeout(r, 250));

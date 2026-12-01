@@ -166,8 +166,8 @@ async function pasarACookie() {
 
 /** [{ id, dispositivo, creado, visto, actual }], el más reciente primero. */
 export const listarSesiones = async () => (await pedir('GET', '/api/sesiones')).sesiones;
-export const cerrarSesionDe = (id) => pedir('POST', '/api/sesiones/cerrar', { id });
-export const cerrarSesionesOtras = () => pedir('POST', '/api/sesiones/cerrar', { otras: true });
+export const cerrarSesionDe = (id, contrasena) => pedir('POST', '/api/sesiones/cerrar', { id, contrasena });
+export const cerrarSesionesOtras = (contrasena) => pedir('POST', '/api/sesiones/cerrar', { otras: true, contrasena });
 /** [{ tipo, momento, dispositivo }], lo más reciente primero. */
 export const leerActividad = async () => (await pedir('GET', '/api/actividad')).actividad;
 
@@ -258,10 +258,16 @@ let alCambiarSesion = () => {};
 /** main.js: qué hacer al entrar o salir (enseñar u ocultar la pantalla de la cuenta, recargar los datos). */
 export const alEntrarOSalir = (f) => (alCambiarSesion = f);
 
-async function empezarSesion({ nombre }) {
-  // Si en este dispositivo había datos de otra cuenta, no se mezclan con los de esta.
+async function empezarSesion({ nombre, cuenta: id }) {
+  // Si en este dispositivo había datos de otra cuenta, no se mezclan con los de esta. Se compara el id de la cuenta,
+  // que no cambia: un nombre se puede volver a usar (otra cuenta que coja el de una borrada se llevaría sus datos). Lo
+  // guardado por versiones de antes solo tiene el nombre, y entonces se compara este.
+  const anteriorId = db.prefs.leer('cuentaId', null);
   const anterior = db.prefs.leer('cuentaNombre', null);
-  if (anterior != null && claveNombre(anterior) !== claveNombre(nombre)) {
+  const otra = anteriorId != null && id != null
+    ? anteriorId !== id
+    : anterior != null && claveNombre(anterior) !== claveNombre(nombre);
+  if (otra) {
     await db.borrarTodo();
     db.prefs.guardar('ajustesPendientes', null);
   }
@@ -272,6 +278,7 @@ async function empezarSesion({ nombre }) {
   db.prefs.guardar('ajustesPendientes', { ...ajustes, ...db.prefs.leer('ajustesPendientes', {}) });
   db.prefs.guardar('rev', 0);
   db.prefs.guardar('cuentaNombre', nombre);
+  db.prefs.guardar('cuentaId', id ?? null);
   db.prefs.guardar('sesion', { nombre, cookie: true });
   cambiarEstado('SINCRONIZANDO');
   vigilar();
@@ -305,9 +312,9 @@ export async function salir({ forzar = false } = {}) {
   await olvidarSesion();
 }
 
-/** Cambia el nombre de la cuenta (con el que se entra). Devuelve cómo ha quedado. */
-export async function cambiarNombre(nombre) {
-  const { nombre: nuevo } = await pedir('POST', '/api/cuenta/nombre', { nombre });
+/** Cambia el nombre de la cuenta (con el que se entra); pide la contraseña. Devuelve cómo ha quedado. */
+export async function cambiarNombre(nombre, contrasena) {
+  const { nombre: nuevo } = await pedir('POST', '/api/cuenta/nombre', { nombre, contrasena });
   db.prefs.guardar('sesion', { ...cuenta.sesion, nombre: nuevo });
   db.prefs.guardar('cuentaNombre', nuevo);
   cambiarEstado(cuenta.estado, cuenta.mensaje);
@@ -331,7 +338,7 @@ export async function borrarCuenta(contrasena) {
 
 async function olvidarSesion() {
   await db.borrarTodo();
-  for (const clave of ['sesion', 'rev', 'ajustesPendientes', 'ultimaSincronizacion', 'cuentaNombre', 'pendientesOcultos', 'ultimaCuota']) db.prefs.guardar(clave, null, { remoto: true });
+  for (const clave of ['sesion', 'rev', 'ajustesPendientes', 'ultimaSincronizacion', 'cuentaNombre', 'cuentaId', 'pendientesOcultos', 'ultimaCuota']) db.prefs.guardar(clave, null, { remoto: true });
   cambiarEstado('INACTIVA');
   await alCambiarSesion(false);
 }

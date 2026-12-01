@@ -4,7 +4,7 @@ La misma app que la de Android (`app/`), como página web instalable: misma pant
 cálculos (céntimos enteros, IRPF 21,48 %, tramos del bonus), mismas animaciones y el mismo vidrio líquido. Funciona
 sin conexión y guarda los datos en el navegador (IndexedDB).
 
-Sin compilación ni dependencias: HTML, CSS y módulos JavaScript tal cual. Solo `vendor/jspdf.umd.min.js` (jsPDF 2.5.2,
+Sin compilación ni dependencias: HTML, CSS y módulos JavaScript tal cual. Solo `vendor/jspdf.umd.min.js` (jsPDF 4.2.1,
 licencia MIT) para el informe PDF, que se carga al exportar.
 
 ## Probarla

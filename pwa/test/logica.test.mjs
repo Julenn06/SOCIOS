@@ -216,3 +216,36 @@ test('al juntar con la cuenta, de cada campo gana el cambio más reciente', () =
   const d = DB.juntar(local, { nombreSocio: 50, colaboracion: 50, borrado: 50 }, null, { borrado: 40 });
   assert.deepEqual(d.final, local);
 });
+
+test('Trusted Types: las plantillas con esc() pasan; lo que ejecutaría código, no', async () => {
+  const { revisarHtml } = await import('../js/confianza.js');
+  const nombre = '"><img src=x onerror=alert(1)> onclick=1 javascript:x <!--';
+  const bien = [
+    `<div class="fila" data-icono="person" aria-label="${F.esc(nombre)}">${F.esc(nombre)}</div>`,
+    '<form class="cuenta-formulario" novalidate></form>',
+    '<a href="https://socios.jfl06studio.com/x" rel="noopener">enlace</a>',
+    '<svg viewBox="0 0 24 24"><path d="M1 2z"/></svg>',
+    'Hola, Ana: online=sí'
+  ];
+  for (const h of bien) assert.equal(revisarHtml(h), h);
+  const mal = [
+    '<img src=x onerror=alert(1)>',
+    '<img src="x" onerror="alert(1)">',
+    '<svg/onload=alert(1)>',
+    '<script>alert(1)</script>',
+    '<iframe srcdoc="x"></iframe>',
+    '<a href="javascript:alert(1)">x</a>',
+    "<a href=' JavaScript:alert(1)'>x</a>",
+    '<a href=javascript:alert(1)>x</a>',
+    '<!--><img src=x onerror=alert(1)>-->',
+    '<button formaction="https://otro">x</button>',
+    '<base href="https://otro/">',
+    // Los atajos que encontró la revisión: un > dentro de comillas, el atributo pegado a las comillas y entidades.
+    '<img alt=">" src=x onerror=alert(1)>',
+    '<img src="x"onerror=alert(1)>',
+    '<a href="&#106;avascript:alert(1)">x</a>',
+    '<svg><a><animate attributeName="href" values="javascript:alert(1)"/></a></svg>',
+    '<svg><set attributeName="onmouseover" to="alert(1)"/></svg>'
+  ];
+  for (const h of mal) assert.throws(() => revisarHtml(h), TypeError, h);
+});

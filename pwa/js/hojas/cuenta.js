@@ -72,19 +72,24 @@ function formulario({ campos, boton, extra = [], enviar }) {
 function formularioNombre() {
   const nombre = crearCampo({ etiqueta: 'Tu nombre', iconoCampo: 'person', capitalizar: 'words', autocompletar: 'username', maxLength: 40, nombre: 'usuario', requerido: true });
   nombre.poner(cuenta.sesion?.nombre ?? '');
+  // El nombre es con lo que se entra: cambiarlo pide la contraseña.
+  const contrasena = crearCampo({ etiqueta: 'Tu contraseña', iconoCampo: 'lock', tipo: 'contrasena', autocompletar: 'current-password', maxLength: 200, nombre: 'contrasena-nombre', requerido: true });
   const caja = html('<section aria-labelledby="seccionNombre"><div class="seccion" id="seccionNombre">Nombre</div></section>');
   caja.append(formulario({
-    campos: [nombre],
+    campos: [nombre, contrasena],
     boton: 'Guardar nombre',
     async enviar({ enCampo }) {
       const largo = [...nombre.valor().trim()].length;
       if (largo < 2 || largo > 40) enCampo(nombre, 'Escribe tu nombre (de 2 a 40 letras)');
+      if (!contrasena.valor()) enCampo(contrasena, 'Escribe tu contraseña para cambiar el nombre');
       try {
-        nombre.poner(await cambiarNombre(nombre.valor()));
+        nombre.poner(await cambiarNombre(nombre.valor(), contrasena.valor()));
       } catch (e) {
         if (e.codigo === 'nombre_ocupado' || e.codigo === 'nombre') enCampo(nombre, e.message);
+        if (e.codigo === 'credenciales') enCampo(contrasena, e.message);
         throw e;
       }
+      contrasena.poner('');
       mostrarAviso('Nombre cambiado', 'EXITO', 'Desde ahora entras con este nombre');
     }
   }));

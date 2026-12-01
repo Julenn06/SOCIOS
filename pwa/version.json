@@ -1,7 +1,8 @@
 {
-  "version": "1.0.19",
-  "tamano": 1100835,
+  "version": "1.0.20",
+  "tamano": 1105173,
   "novedades": [
-    "Al cambiar la contraseña se borran tus llaves de acceso, y lo que llega de otra app avisa antes de importarlo"
+    "Cambiar el nombre o cerrar sesiones en otros dispositivos ahora pide tu contraseña",
+    "El informe PDF usa una versión nueva y más segura del generador"
   ]
 }
