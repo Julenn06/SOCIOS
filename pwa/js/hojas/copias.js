@@ -320,21 +320,22 @@ function elegirArchivo(formato) {
 
 /**
  * Lee una copia y abre el resumen de lo que entra. Sin formato (un archivo compartido con la app), se deduce del
- * nombre y, si no lo dice, del contenido: las copias JSON empiezan por { o [.
+ * nombre y, si no lo dice, del contenido: las copias JSON empiezan por { o [. `desdeFuera`: llega compartido desde otra app o web (/compartir), y cualquier
+ * página puede mandar uno ahí, así que la revisión lo avisa bien claro.
  */
-export function importarArchivo(archivo, formato = null) {
+export function importarArchivo(archivo, formato = null, { desdeFuera = false } = {}) {
   estado.lanzar('No se ha podido importar', async () => {
     const texto = await leerTexto(archivo);
-    formato ??= /.csv$/i.test(archivo.name ?? '') ? 'CSV'
-      : /.json$/i.test(archivo.name ?? '') ? 'JSON'
-      : /^﻿?s*[[{]/.test(texto) ? 'JSON' : 'CSV';
+    formato ??= /\.csv$/i.test(archivo.name ?? '') ? 'CSV'
+      : /\.json$/i.test(archivo.name ?? '') ? 'JSON'
+      : /^﻿?\s*[[{]/.test(texto) ? 'JSON' : 'CSV';
     const lectura = formato === 'JSON' ? leerJson(texto) : leerCsv(texto);
     const d = lectura.datos;
     if (!d.socios.length && !d.bonosRegalo.length && !d.cobros.length) {
       mostrarAviso('El archivo no tiene datos', 'ERROR', `No hay socios ni datos válidos en este ${formato}`);
       return;
     }
-    abrirRevision({ ...lectura, nombreArchivo: archivo.name || null });
+    abrirRevision({ ...lectura, nombreArchivo: archivo.name || null, desdeFuera });
   });
 }
 
@@ -355,6 +356,7 @@ function previsualizar(lectura) {
     primera: semanas[0] ?? null,
     ultima: semanas[semanas.length - 1] ?? null,
     nombreArchivo: lectura.nombreArchivo,
+    desdeFuera: Boolean(lectura.desdeFuera),
     fechaCopia: lectura.fechaCopia,
     get socios() {
       return this.sociosNuevos + this.sociosSobrescritos;
@@ -371,6 +373,18 @@ function abrirRevision(lectura) {
       const cab = html(cabeceraPanel({ placa: 'degradado-cabecera', iconoPlaca: 'import', titulo: 'Revisa la importación', subtitulo: p.nombreArchivo ?? 'Copia de seguridad' }));
       cab.querySelector('.subtitulo-panel').classList.add('una-linea');
       s.append(cab);
+      if (p.desdeFuera) {
+        s.append(html(`
+          <div class="arriba-12 tarjeta-ambar tarjeta" role="note">
+            <div class="relleno-14 fila">
+              <span class="color-ambar icono" data-icono="error"></span>
+              <span class="solo-izquierda-12 columna-textos">
+                <span class="titulo-aviso-ambar">Llega de otra app o de una web</span>
+                <span class="detalle-aviso">Impórtalo solo si lo has compartido tú. Si no sabes de dónde viene, pulsa Cancelar.</span>
+              </span>
+            </div>
+          </div>`));
+      }
       const registros = p.bonos + p.cobros;
       const total = p.socios > 0 || registros === 0
         ? `${cantidad(p.socios)} ${p.socios === 1 ? 'socio' : 'socios'}`

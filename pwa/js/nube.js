@@ -316,10 +316,11 @@ export async function cambiarNombre(nombre) {
 
 /**
  * Cambia la contraseña con la actual o, si no se recuerda, con la contraseña de registro (restablecerla). Las
- * sesiones de los demás dispositivos se cierran: tendrán que entrar con la nueva.
+ * sesiones de los demás dispositivos se cierran y las llaves de acceso de la cuenta se borran: tendrán que entrar con
+ * la nueva. Devuelve { llavesBorradas }.
  */
 export async function cambiarContrasena({ actual, claveRegistro, nueva }) {
-  await pedir('POST', '/api/cuenta/contrasena', claveRegistro !== undefined ? { claveRegistro, nueva } : { actual, nueva });
+  return pedir('POST', '/api/cuenta/contrasena', claveRegistro !== undefined ? { claveRegistro, nueva } : { actual, nueva });
 }
 
 /** Borra la cuenta y todos sus datos, en el servidor y aquí. */

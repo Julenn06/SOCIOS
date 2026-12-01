@@ -91,7 +91,7 @@ async function importarCompartido() {
     await caches.delete(CACHE_COMPARTIDO);
     if (!respuesta) return mostrarAviso('No ha llegado ningún archivo', 'ERROR', 'Vuelve a compartirlo con la app');
     const nombre = decodeURIComponent(respuesta.headers.get('X-Nombre') ?? '');
-    importarArchivo(new File([await respuesta.blob()], nombre));
+    importarArchivo(new File([await respuesta.blob()], nombre), null, { desdeFuera: true });
   } catch (e) {
     console.error(e);
     mostrarAviso('No se ha podido abrir el archivo', 'ERROR', 'Prueba desde Más → Copias → Importar');
