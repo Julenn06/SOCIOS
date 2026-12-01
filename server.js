@@ -7,6 +7,7 @@ import {
   esClaveRegistro,
   esToken,
   hashToken,
+  necesitaMejora,
   nuevoId,
   nuevoToken,
   SESION_MS,
@@ -30,14 +31,14 @@ import { crearAlmacenMysql } from './almacen-mysql.js'
  *   POST   /api/registro             { claveRegistro, nombre, contrasena, dispositivo } → { token, nombre }
  *   POST   /api/sesion               { nombre, contrasena, dispositivo }        → { token, nombre }
  *   DELETE /api/sesion                                                          (cerrar sesión)
- *   GET    /api/cuenta                                                          → { nombre, creado }
+ *   GET    /api/cuenta                                                          → { nombre, cuenta, creado }
  *   DELETE /api/cuenta               { contrasena }                             (borra la cuenta y sus datos)
- *   POST   /api/cuenta/nombre        { nombre }                                 → { nombre }
+ *   POST   /api/cuenta/nombre        { nombre, contrasena }                     → { nombre }
  *   POST   /api/cuenta/contrasena    { actual | claveRegistro, nueva }          → 204 (cierra las demás sesiones)
  *   POST   /api/sincronizar          { desde, cambios }                         → { rev, mas, cambios } (ver sincronizacion.js)
  *   POST   /api/sesion/cookie                                                   (pasa una sesión con token a la cookie)
  *   GET    /api/sesiones                                                        → { sesiones: [{ id, dispositivo, creado, visto, actual }] }
- *   POST   /api/sesiones/cerrar      { id } | { otras: true }                   → 204
+ *   POST   /api/sesiones/cerrar      { id | otras: true, contrasena }           → 204
  *   GET    /api/actividad                                                       → { actividad: [{ tipo, momento, dispositivo }] }
  *   POST   /api/llaves/opciones                                                 → { reto, usuario, nombre, rp, excluir, algoritmos }
  *   POST   /api/llaves               { id, clientDataJSON, authenticatorData, publicKey, alg, transports, dispositivo } → { id, nombre, creada }
@@ -46,7 +47,7 @@ import { crearAlmacenMysql } from './almacen-mysql.js'
  *   POST   /api/sesion/llave/opciones                                           → { reto } (sin sesión)
  *   POST   /api/sesion/llave         { id, clientDataJSON, authenticatorData, signature, userHandle, dispositivo } → { nombre }
  *   POST   /api/errores              { errores: [{ tipo, mensaje, fuente, version, navegador }] } o informe CSP → 204
- *   GET    /api/errores?desde=ms     (Authorization: Clave <CLAVE_ERRORES o CLAVE_REGISTRO>) → { errores: [...] }
+ *   GET    /api/errores?desde=ms     (Authorization: Clave <CLAVE_ERRORES>)      → { errores: [...] }
  *
  * La sesión: la web la lleva en una cookie HttpOnly (__Host-socios_sesion, SameSite=Strict), que su código no puede
  * leer; para eso pide { modo: 'cookie' } al entrar o registrarse. Sin ese modo (tests, otros clientes) se devuelve un
@@ -56,7 +57,7 @@ import { crearAlmacenMysql } from './almacen-mysql.js'
  *   CLAVE_REGISTRO     contraseña que hay que saber para crear una cuenta (sin ella, el registro está cerrado)
  *   DB_HOST, DB_PORT, DB_NAME, DB_USER, DB_PASSWORD   los pone Hostinger al crear la base de datos del sitio
  *                      (también valen MYSQL_*; sin ninguna, todo va en memoria: solo para probar)
- *   CLAVE_ERRORES      la que pide GET /api/errores (si no está, la de registro). Ver errores.js
+ *   CLAVE_ERRORES      la que pide GET /api/errores (sin ella, nadie puede verlos). Ver errores.js
  *   ALLOWED_ORIGIN     orígenes web permitidos, separados por comas (por defecto https://socios.jfl06studio.com)
  *   PORT               lo pone Hostinger
  *
@@ -126,10 +127,43 @@ function limitador(max, ms) {
   }
 }
 
+/**
+ * Como limitador(), pero con ventana deslizante: cuenta los [max] últimos intentos de cada clave y se pasa si caben
+ * todos en [ms]. Para los fallos por cuenta, que también se cuentan en la actividad guardada con ventana deslizante: si
+ * los dos no saltaran a la vez, un 429 que no salta con un nombre inventado diría que esa cuenta existe.
+ */
+function limitadorDeslizante(max, ms) {
+  const mapa = new Map()
+  setInterval(() => {
+    const corte = Date.now() - ms
+    for (const [k, v] of mapa) if (!v.length || v.at(-1) < corte) mapa.delete(k)
+  }, ms).unref()
+  return {
+    pasado(clave) {
+      const v = mapa.get(clave)
+      return Boolean(v && v.length >= max && Date.now() - v[v.length - max] <= ms)
+    },
+    contar(clave) {
+      const v = mapa.get(clave) ?? []
+      v.push(Date.now())
+      if (v.length > max) v.splice(0, v.length - max)
+      mapa.set(clave, v)
+    },
+    descontar(clave) {
+      mapa.get(clave)?.pop()
+    },
+    olvidar: (clave) => mapa.delete(clave),
+  }
+}
+
 const porIp = limitador(240, 60_000)
 // Intentos de entrar o de registrarse: por IP y, aparte, fallos por cuenta (aunque cambie la IP).
-const accesoPorIp = limitador(20, 15 * 60_000)
-const fallosPorCuenta = limitador(10, 15 * 60_000)
+const VENTANA_ACCESO = 15 * 60_000
+const FALLOS_POR_CUENTA = 10
+const accesoPorIp = limitador(20, VENTANA_ACCESO)
+const fallosPorCuenta = limitadorDeslizante(FALLOS_POR_CUENTA, VENTANA_ACCESO)
+// Retos para entrar con llave: no comprueban nada, pero cada uno ocupa sitio en la lista de retos (passkeys.js).
+const retosPorIp = limitador(60, VENTANA_ACCESO)
 // Informes de errores de la web: los que pasen de aquí se descartan sin avisar.
 const erroresPorIp = limitador(30, 10 * 60_000)
 const MAX_LLAVES = 20
@@ -176,6 +210,50 @@ function contarIntento(ip, clave) {
 }
 
 const demasiados = () => new ErrorPeticion(429, 'demasiados_intentos', 'Demasiados intentos. Espera unos minutos y vuelve a probar')
+
+/**
+ * Los fallos de contraseña de una cuenta en la ventana del límite, contados en su actividad guardada: a diferencia del
+ * limitador en memoria, siguen ahí aunque el servidor se reinicie o se vuelva a desplegar.
+ */
+async function fallosGuardados(almacen, usuarioId, ahora) {
+  let fallos = 0
+  for (const a of await almacen.actividad(usuarioId, 30)) {
+    if (Number(a.momento) < ahora - VENTANA_ACCESO || ['entrada', 'llave', 'registro', 'contrasena', 'restablecida'].includes(a.tipo)) break
+    if (a.tipo === 'fallo') fallos++
+  }
+  return fallos
+}
+
+/**
+ * Vuelve a pedir la contraseña para algo delicado con la sesión ya abierta. Cuenta por cuenta, además de por IP:
+ * quien tenga una sesión robada no puede probar contraseñas cambiando de IP. Los fallos se guardan en la actividad
+ * (el dueño los ve) y cuentan para el mismo bloqueo que los de entrar, también tras un reinicio. Devuelve el usuario.
+ */
+async function pedirContrasena(c, s, contrasena) {
+  // Sin contraseña es una versión de la web de antes de que se pidiera: no es un intento ni gasta el límite.
+  if (typeof contrasena !== 'string' || !contrasena) {
+    throw new ErrorPeticion(400, 'falta_contrasena', 'Escribe tu contraseña. Si no te la pide, recarga la web para actualizarla')
+  }
+  const porCuenta = `id:${s.usuarioId}`
+  if (accesoPorIp.pasado(c.ip) || fallosPorCuenta.pasado(porCuenta)) throw demasiados()
+  const intento = contarIntento(c.ip, porCuenta)
+  let u, buena, bloqueada
+  try {
+    u = await c.almacen.usuario(s.usuarioId)
+    bloqueada = Boolean(u) && (await fallosGuardados(c.almacen, u.id, Date.now())) >= FALLOS_POR_CUENTA
+    buena = Boolean(u) && (await comprobarContrasena(contrasena, u.contrasena))
+  } catch (e) {
+    intento.devolver()
+    throw e
+  }
+  if (bloqueada) throw demasiados()
+  if (!buena) {
+    if (u) await c.almacen.anotar(u.id, 'fallo', s.dispositivo, Date.now())
+    throw new ErrorPeticion(403, 'credenciales', 'La contraseña no es correcta')
+  }
+  intento.devolver()
+  return u
+}
 
 // --- utilidades -----------------------------------------------------------
 
@@ -257,9 +335,9 @@ async function abrirSesion({ almacen, ctx }, usuario, cuerpo, tipo) {
   await almacen.anotar(usuario.id, tipo, d, ahora)
   if (cuerpo.modo === 'cookie') {
     ctx.cabeceras['Set-Cookie'] = ponerCookie(token)
-    return { nombre: usuario.nombre, fallos }
+    return { nombre: usuario.nombre, cuenta: usuario.id, fallos }
   }
-  return { token, nombre: usuario.nombre, fallos }
+  return { token, nombre: usuario.nombre, cuenta: usuario.id, fallos }
 }
 
 /**
@@ -325,20 +403,32 @@ const rutas = {
     const clave = claveSiCabe(cuerpo.nombre)
     if (accesoPorIp.pasado(c.ip) || (clave && fallosPorCuenta.pasado(clave))) throw demasiados()
     const intento = contarIntento(c.ip, clave)
-    let usuario, buena
+    const contrasena = String(cuerpo.contrasena ?? '')
+    let usuario, buena, bloqueada
     try {
       usuario = clave ? await c.almacen.usuarioPorClave(clave) : null
-      buena = await comprobarContrasena(String(cuerpo.contrasena ?? ''), usuario?.contrasena)
+      bloqueada = Boolean(usuario) && (await fallosGuardados(c.almacen, usuario.id, Date.now())) >= FALLOS_POR_CUENTA
+      // Se comprueba también con la cuenta bloqueada: así no se nota en el tiempo de respuesta, y el 429 no dice si
+      // la contraseña era buena.
+      buena = await comprobarContrasena(contrasena, usuario?.contrasena)
     } catch (e) {
       intento.devolver() // un fallo de la base de datos no es un intento fallido
       throw e
     }
+    if (bloqueada) throw demasiados()
     if (!buena) {
       if (usuario) await c.almacen.anotar(usuario.id, 'fallo', dispositivo(cuerpo.dispositivo), Date.now())
       throw new ErrorPeticion(401, 'credenciales', 'El nombre o la contraseña no son correctos')
     }
     intento.devolver()
     fallosPorCuenta.olvidar(clave)
+    if (necesitaMejora(usuario.contrasena)) {
+      try {
+        await c.almacen.mejorarContrasena(usuario.id, usuario.contrasena, await cifrarContrasena(contrasena))
+      } catch (e) {
+        console.error('No se ha podido volver a cifrar una contraseña:', e.message) // se vuelve a intentar al entrar
+      }
+    }
     return abrirSesion(c, usuario, cuerpo, 'entrada')
   },
 
@@ -362,34 +452,24 @@ const rutas = {
     const s = await sesionDe(c)
     const u = await c.almacen.usuario(s.usuarioId)
     if (!u) throw new ErrorPeticion(401, 'sin_sesion', 'Inicia sesión')
-    return { nombre: u.nombre, creado: Number(u.creado) }
+    return { nombre: u.nombre, cuenta: u.id, creado: Number(u.creado) }
   },
 
   'DELETE /api/cuenta': async (c) => {
     const s = await sesionDe(c)
     const cuerpo = await leerJson(c.req, MAX_CUERPO_CUENTA)
-    // Con la sesión, también por cuenta: quien tenga una sesión robada no puede probar contraseñas cambiando de IP.
-    const porCuenta = `id:${s.usuarioId}`
-    if (accesoPorIp.pasado(c.ip) || fallosPorCuenta.pasado(porCuenta)) throw demasiados()
-    const intento = contarIntento(c.ip, porCuenta)
-    let u, buena
-    try {
-      u = await c.almacen.usuario(s.usuarioId)
-      buena = Boolean(u) && (await comprobarContrasena(String(cuerpo.contrasena ?? ''), u.contrasena))
-    } catch (e) {
-      intento.devolver()
-      throw e
-    }
-    if (!buena) throw new ErrorPeticion(403, 'credenciales', 'La contraseña no es correcta')
-    intento.devolver()
+    const u = await pedirContrasena(c, s, cuerpo.contrasena)
     await c.almacen.borrarUsuario(u.id)
     c.ctx.cabeceras['Set-Cookie'] = QUITAR_COOKIE
     return [204]
   },
 
+  // Con la contraseña: el nombre es con lo que se entra, y quien tenga una sesión robada no puede cambiarlo.
   'POST /api/cuenta/nombre': async (c) => {
     const s = await sesionDe(c)
-    const nombre = validarNombre((await leerJson(c.req, MAX_CUERPO_CUENTA)).nombre)
+    const cuerpo = await leerJson(c.req, MAX_CUERPO_CUENTA)
+    const nombre = validarNombre(cuerpo.nombre)
+    await pedirContrasena(c, s, cuerpo.contrasena)
     if (!(await c.almacen.cambiarNombre(s.usuarioId, nombre, claveNombre(nombre)))) {
       throw new ErrorPeticion(409, 'nombre_ocupado', 'Ya hay una cuenta con ese nombre. Elige otro')
     }
@@ -408,9 +488,12 @@ const rutas = {
     if (accesoPorIp.pasado(c.ip) || fallosPorCuenta.pasado(porCuenta)) throw demasiados()
     const intento = contarIntento(c.ip, porCuenta)
     const restablecer = cuerpo.claveRegistro !== undefined
-    let u, buena
+    let u, buena, bloqueada
     try {
       u = await c.almacen.usuario(s.usuarioId)
+      // Con la actual, los fallos cuentan para el bloqueo guardado, como al entrar. Restablecerla con la de registro
+      // queda fuera: es la salida del dueño si alguien le ha bloqueado la cuenta a base de fallos.
+      bloqueada = !restablecer && Boolean(u) && (await fallosGuardados(c.almacen, u.id, Date.now())) >= FALLOS_POR_CUENTA
       buena = restablecer ? esClaveRegistro(cuerpo.claveRegistro, env.CLAVE_REGISTRO) : Boolean(u) && (await comprobarContrasena(String(cuerpo.actual ?? ''), u.contrasena))
     } catch (e) {
       intento.devolver()
@@ -420,8 +503,12 @@ const rutas = {
       intento.devolver()
       throw new ErrorPeticion(401, 'sin_sesion', 'Inicia sesión')
     }
+    if (bloqueada) throw demasiados()
     if (!buena && restablecer) throw new ErrorPeticion(403, 'clave_registro', 'La contraseña de registro no es correcta')
-    if (!buena) throw new ErrorPeticion(403, 'credenciales', 'La contraseña actual no es correcta')
+    if (!buena) {
+      await c.almacen.anotar(u.id, 'fallo', s.dispositivo, Date.now())
+      throw new ErrorPeticion(403, 'credenciales', 'La contraseña actual no es correcta')
+    }
     intento.devolver()
     // Primero lo que deja fuera (si algo falla a medias, la cuenta queda más cerrada, no menos) y las sesiones al final,
     // para que tampoco quede ninguna que se abriera mientras tanto con la contraseña antigua.
@@ -448,10 +535,12 @@ const rutas = {
     }
   },
 
-  // Cerrar la sesión de otro dispositivo ({ id }) o la de todos los demás ({ otras: true }).
+  // Cerrar la sesión de otro dispositivo ({ id }) o la de todos los demás ({ otras: true }), con la contraseña: quien
+  // tenga una sesión robada no puede echar al dueño de sus dispositivos.
   'POST /api/sesiones/cerrar': async (c) => {
     const s = await sesionDe(c)
     const cuerpo = await leerJson(c.req, MAX_CUERPO_CUENTA)
+    await pedirContrasena(c, s, cuerpo.contrasena)
     const ahora = Date.now()
     if (cuerpo.otras === true) {
       await c.almacen.cerrarOtrasSesiones(s.usuarioId, s.hash)
@@ -534,7 +623,8 @@ const rutas = {
 
   // Entrar con una llave: el navegador ofrece las que tiene para esta web (no hace falta escribir el nombre).
   'POST /api/sesion/llave/opciones': async (c) => {
-    if (accesoPorIp.pasado(c.ip)) throw demasiados()
+    if (accesoPorIp.pasado(c.ip) || retosPorIp.pasado(c.ip)) throw demasiados()
+    retosPorIp.contar(c.ip)
     return { reto: nuevoReto('entrar') }
   },
 
@@ -577,7 +667,8 @@ const rutas = {
   },
 
   'GET /api/errores': async (c) => {
-    const clave = env.CLAVE_ERRORES || env.CLAVE_REGISTRO
+    // Solo su propia clave: la de registro se reparte a quien abre cuenta y no tiene por qué ver los errores.
+    const clave = env.CLAVE_ERRORES
     if (!clave) throw new ErrorPeticion(503, 'sin_clave', 'No hay clave para ver los errores')
     if (accesoPorIp.pasado(c.ip)) throw demasiados()
     if (!esClaveRegistro(/^Clave (.+)$/.exec(c.req.headers.authorization ?? '')?.[1], clave)) {

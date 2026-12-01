@@ -49,19 +49,29 @@ export function validarContrasena(contrasena) {
   return contrasena
 }
 
-const N = 16384
+/** Cuántos «fallo» (contraseña mal) guarda como mucho la actividad de una cuenta. */
+export const MAX_FALLOS = 20
+
+// N=32768 y r=8: 32 MiB por cálculo. Las guardadas con otros parámetros siguen valiendo y, al entrar, se vuelven a
+// cifrar con estos (necesitaMejora).
+const N = 32768
 const R = 8
 const P = 1
 const LARGO = 32
+const MAXMEM = 64 * 1024 * 1024
+const PREFIJO = `scrypt$${N}$${R}$${P}$`
 
 export async function cifrarContrasena(contrasena) {
   const sal = randomBytes(16)
-  const hash = await scrypt(contrasena.normalize('NFC'), sal, LARGO, { N, r: R, p: P })
-  return `scrypt$${N}$${R}$${P}$${sal.toString('base64url')}$${hash.toString('base64url')}`
+  const hash = await scrypt(contrasena.normalize('NFC'), sal, LARGO, { N, r: R, p: P, maxmem: MAXMEM })
+  return `${PREFIJO}${sal.toString('base64url')}$${hash.toString('base64url')}`
 }
 
+/** Si una contraseña guardada usa parámetros de scrypt más flojos que los de ahora. */
+export const necesitaMejora = (guardada) => !String(guardada).startsWith(PREFIJO)
+
 // Con una cuenta que no existe se hace la misma cuenta, para que el tiempo de respuesta no lo delate.
-const FALSO = `scrypt$${N}$${R}$${P}$${randomBytes(16).toString('base64url')}$${randomBytes(LARGO).toString('base64url')}`
+const FALSO = `${PREFIJO}${randomBytes(16).toString('base64url')}$${randomBytes(LARGO).toString('base64url')}`
 
 export async function comprobarContrasena(contrasena, guardada = FALSO) {
   const [tipo, n, r, p, sal, hash] = String(guardada).split('$')
@@ -71,7 +81,12 @@ export async function comprobarContrasena(contrasena, guardada = FALSO) {
     N: Number(n),
     r: Number(r),
     p: Number(p),
+    maxmem: MAXMEM,
   })
+  // Una guardada con un N más bajo (de antes de subirlo) tarda menos que una cuenta que no existe (FALSO, con el N de
+  // ahora), y eso diría que la cuenta existe. Se completa el coste hasta el de ahora (scrypt cuesta en proporción a N).
+  const resto = N - Number(n)
+  if (resto > 0) await scrypt('relleno', 'relleno', LARGO, { N: 2 ** Math.floor(Math.log2(resto)), r: R, p: P, maxmem: MAXMEM })
   return timingSafeEqual(calculado, esperado) && guardada !== FALSO
 }
 
