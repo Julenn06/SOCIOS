@@ -127,8 +127,9 @@ function formularioContrasena() {
       if (!restablecer && !actual.valor()) enCampo(actual, 'Escribe tu contraseña actual');
       if (nueva.valor().length < 8) enCampo(nueva, 'La contraseña tiene que tener al menos 8 caracteres');
       if (repetir.valor() !== nueva.valor()) enCampo(repetir, 'Las contraseñas no coinciden');
+      let llavesBorradas = 0;
       try {
-        await cambiarContrasena(restablecer ? { claveRegistro: clave.valor(), nueva: nueva.valor() } : { actual: actual.valor(), nueva: nueva.valor() });
+        ({ llavesBorradas = 0 } = (await cambiarContrasena(restablecer ? { claveRegistro: clave.valor(), nueva: nueva.valor() } : { actual: actual.valor(), nueva: nueva.valor() })) ?? {});
       } catch (e) {
         if (e.codigo === 'credenciales') enCampo(actual, e.message);
         if (e.codigo === 'clave_registro') enCampo(clave, e.message);
@@ -138,7 +139,8 @@ function formularioContrasena() {
       [actual, clave, nueva, repetir].forEach((c) => c.poner(''));
       restablecer = false;
       ponerModo();
-      mostrarAviso('Contraseña cambiada', 'EXITO', 'En los demás dispositivos tendrás que entrar con la nueva');
+      const llaves = llavesBorradas === 1 ? 'Se ha borrado tu llave de acceso. ' : llavesBorradas > 1 ? `Se han borrado tus ${llavesBorradas} llaves de acceso. ` : '';
+      mostrarAviso('Contraseña cambiada', 'EXITO', `${llaves}En los demás dispositivos tendrás que entrar con la nueva`);
     }
   }));
   const form = caja.querySelector('form');
