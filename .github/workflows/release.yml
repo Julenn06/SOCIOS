@@ -59,7 +59,7 @@ jobs:
 
       # gradle-wrapper.jar es código que se ejecuta con los secretos de firma: tiene que ser uno publicado por Gradle.
       - name: Validate Gradle wrapper
-        uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
@@ -150,7 +150,7 @@ jobs:
 
       # gradle-wrapper.jar es código que se ejecuta con los secretos de firma: tiene que ser uno publicado por Gradle.
       - name: Validate Gradle wrapper
-        uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
@@ -251,7 +251,7 @@ jobs:
           path: apk
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
           tag_name: ${{ env.VERSION_TAG }}
           # Si el tag no existe (lanzado a mano), se crea en el commit probado.
